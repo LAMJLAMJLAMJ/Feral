@@ -343,11 +343,17 @@ struct ProcessingButtons: View {
     let source: Source
     @State private var showEQ = false
     @State private var showComp = false
+    @State private var showGate = false
 
     var body: some View {
         let eq = source.eq ?? .flat
         let comp = source.compressor ?? .off
         HStack(spacing: 2) {
+            button("GT", on: (source.gate ?? .off).on, color: .green) { showGate.toggle() }
+                .popover(isPresented: $showGate, arrowEdge: .trailing) {
+                    LiveGateControls(model: model, meters: model.meters, source: source)
+                        .padding(12).frame(width: 340)
+                }
             button("EQ", on: eq.on, color: .blue) { showEQ.toggle() }
                 .popover(isPresented: $showEQ, arrowEdge: .trailing) {
                     LiveEQControls(model: model, spectrum: model.spectrum, source: source)
@@ -363,13 +369,113 @@ struct ProcessingButtons: View {
 
     private func button(_ title: String, on: Bool, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 9, weight: .bold))
-                .frame(width: 28, height: 16)
+            Text(title).font(.system(size: 8, weight: .bold))
+                .frame(width: 21, height: 16)
                 .foregroundStyle(on ? Color.white : Color.secondary)
                 .background(RoundedRectangle(cornerRadius: 3).fill(on ? color : Color.primary.opacity(0.08)))
         }
         .buttonStyle(.plain)
-        .help(title == "EQ" ? "EQ" : "Compressor")
+        .help(title == "EQ" ? "EQ" : title == "GT" ? "Gate" : "Compressor")
+    }
+}
+
+/// A source's gate or expander: on, mode, threshold, range, ratio, attack, hold, release,
+/// hysteresis, the key filter, and how far down it is now.
+struct GateControls: View {
+    let gate: SourceGate
+    /// dB it takes off now; none while the meters are off.
+    let reduction: Float?
+    let set: (SourceGate) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle("Gate on", isOn: Binding(get: { gate.on }, set: { on in var g = gate; g.on = on; set(g) }))
+                Spacer()
+                if let reduction {
+                    let r = gate.on ? min(reduction, Float(gate.rangeDB)) : 0
+                    Circle().fill(gate.on && r < 1 ? Color.green : Color.primary.opacity(0.15)).frame(width: 8, height: 8)
+                        .help(gate.on && r < 1 ? "Open" : "Closed or closing")
+                    ReductionBar(db: r * 20 / Float(max(gate.rangeDB, 1)), vertical: false).frame(width: 60, height: 8)
+                    Text(String(format: "-%.0f dB", r)).font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                }
+            }
+            Picker("Mode", selection: Binding(get: { gate.mode }, set: { m in var g = gate; g.mode = m; set(g) })) {
+                Text("Gate").tag(SourceGate.Mode.gate)
+                Text("Expander").tag(SourceGate.Mode.expander)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            row("Thresh") {
+                LevelSlider(value: gate.thresholdDB, range: -90...0, step: 0.5, unit: "dB") { v in var g = gate; g.thresholdDB = v; set(g) }
+            }
+            row("Range") {
+                LevelSlider(value: gate.rangeDB, range: 0...80, step: 1, unit: "dB") { v in var g = gate; g.rangeDB = v; set(g) }
+            }
+            .help("How far down it takes the sound when closed")
+            if gate.mode == .expander {
+                row("Ratio") {
+                    LevelSlider(value: gate.ratio, range: 1...10, step: 0.1, unit: "", format: { String(format: "1:%.1f", $0) }) { v in
+                        var g = gate; g.ratio = v; set(g)
+                    }
+                }
+                .help("Below the threshold the level falls this many dB for every dB in")
+            } else {
+                row("Hyst") {
+                    LevelSlider(value: gate.hysteresisDB, range: 0...20, step: 0.5, unit: "dB") { v in var g = gate; g.hysteresisDB = v; set(g) }
+                }
+                .help("It closes this far below the threshold, so it does not chatter")
+            }
+            row("Attack") {
+                LevelSlider(value: log10(gate.attackMS), range: -2...2, step: 0.01, unit: "",
+                            format: { CompressorControls.ms(pow(10, $0)) }) { v in
+                    var g = gate; g.attackMS = CompressorControls.round(pow(10, v)); set(g)
+                }
+            }
+            row("Hold") {
+                LevelSlider(value: gate.holdMS, range: 0...2000, step: 5, unit: "", format: { CompressorControls.ms($0) }) { v in
+                    var g = gate; g.holdMS = v; set(g)
+                }
+            }
+            row("Release") {
+                LevelSlider(value: log10(gate.releaseMS), range: log10(5)...log10(4000), step: 0.01, unit: "",
+                            format: { CompressorControls.ms(pow(10, $0)) }) { v in
+                    var g = gate; g.releaseMS = CompressorControls.round(pow(10, v)); set(g)
+                }
+            }
+            .help("The time to close through the whole range")
+            Divider()
+            Toggle("Key high-pass", isOn: Binding(get: { gate.keyHighPassHz != nil },
+                                                  set: { on in var g = gate; g.keyHighPassHz = on ? 100 : nil; set(g) }))
+            if let hz = gate.keyHighPassHz { row("") { FrequencySlider(hz: hz) { var g = gate; g.keyHighPassHz = $0; set(g) } } }
+            Toggle("Key low-pass", isOn: Binding(get: { gate.keyLowPassHz != nil },
+                                                 set: { on in var g = gate; g.keyLowPassHz = on ? 5000 : nil; set(g) }))
+            if let hz = gate.keyLowPassHz { row("") { FrequencySlider(hz: hz) { var g = gate; g.keyLowPassHz = $0; set(g) } } }
+            Text("The key filter changes only what the gate listens to, not the sound.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.caption).foregroundStyle(.secondary).frame(width: 46, alignment: .leading)
+            content()
+        }
+    }
+}
+
+/// The gate controls with the source's latest values and how far down it is as it moves.
+struct LiveGateControls: View {
+    @ObservedObject var model: EngineModel
+    @ObservedObject var meters: MeterStore
+    let source: Source
+    /// More sources that get the same gate (a multiple selection).
+    var also: [UUID] = []
+
+    var body: some View {
+        let live = model.state?.source(source.id) ?? source
+        GateControls(gate: live.gate ?? .off, reduction: meters.gateReduction(input: live.input)) { g in
+            model.updateEach([source.id] + also) { _ in SourceValues(gate: g) }
+        }
     }
 }
 

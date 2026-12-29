@@ -68,6 +68,72 @@ final class RenderCoreTests: XCTestCase {
         XCTAssertEqual(r[1], 10.48, accuracy: 0.05)
     }
 
+    func testGateClosesHoldsAndOpensWithItsLinkedPartner() throws {
+        let core = RenderCore(sampleRate: 48_000)
+        let state = RenderState(inputs: 2, outputs: 2)
+        state.addGain(input: 0, output: 0, gain: 1)
+        state.addGain(input: 1, output: 1, gain: 1)
+        // -40 dB threshold, 40 dB range, fast attack, 10 ms hold, 50 ms release.
+        let g = SourceGate(on: true, thresholdDB: -40, rangeDB: 40, attackMS: 0.1, holdMS: 10, releaseMS: 50, hysteresisDB: 4)
+        state.setInput(0, InputParams(eq: nil, compressor: nil, link: 1, sampleRate: 48_000, gate: g))
+        state.setInput(1, InputParams(eq: nil, compressor: nil, link: 0, sampleRate: 48_000, gate: g))
+        try core.publish(state)
+        let out = TestBuffers(channels: 2, frames: 256)
+        func run(_ blocks: Int, _ a: Float, _ b: Float) {
+            for _ in 0..<blocks { render(core.pointer, TestBuffers(channels: 2, frames: 256) { c, _ in c == 0 ? a : b }, out) }
+        }
+        // Quiet on both sides (-60 dB): after the hold and release the gate is 40 dB down.
+        run(200, 0.001, 0.001)
+        XCTAssertEqual(out[0][255], 0.001 * 0.01, accuracy: 1e-6)
+        XCTAssertEqual(core.readGateReduction(inputs: 2)[0], 40, accuracy: 0.1)
+        // Loud on the left only (-20 dB): both sides open, since the pair shares its key.
+        run(4, 0.1, 0.001)
+        XCTAssertEqual(out[0][255], 0.1, accuracy: 1e-5)
+        XCTAssertEqual(out[1][255], 0.001, accuracy: 1e-6)
+        // Back to -42 dB: within the hysteresis it stays open.
+        run(50, 0.008, 0.008)
+        XCTAssertEqual(out[0][255], 0.008, accuracy: 1e-6)
+        // Just after it drops to -60 dB the hold keeps it open; then it closes over the release.
+        run(1, 0.001, 0.001)
+        XCTAssertEqual(out[0][100], 0.001, accuracy: 1e-6)
+        run(40, 0.001, 0.001)
+        XCTAssertEqual(out[0][255], 0.001 * 0.01, accuracy: 1e-6)
+        // Turned off: it opens again.
+        let plain = RenderState(inputs: 2, outputs: 2)
+        plain.addGain(input: 0, output: 0, gain: 1)
+        try core.publish(plain)
+        run(20, 0.001, 0.001)
+        XCTAssertEqual(out[0][255], 0.001, accuracy: 1e-6)
+    }
+
+    func testExpanderAndKeyFilter() throws {
+        func level(_ g: SourceGate, amplitude: Double, hz: Double) throws -> Float {
+            let core = RenderCore(sampleRate: 48_000)
+            let state = RenderState(inputs: 1, outputs: 1)
+            state.addGain(input: 0, output: 0, gain: 1)
+            state.setInput(0, InputParams(eq: nil, compressor: nil, link: nil, sampleRate: 48_000, gate: g))
+            try core.publish(state)
+            var phase = 0.0, peak: Float = 0
+            let out = TestBuffers(channels: 1, frames: 256)
+            for k in 0..<300 {
+                render(core.pointer, TestBuffers(channels: 1, frames: 256) { _, _ in
+                    phase += 2 * Double.pi * hz / 48_000
+                    return Float(amplitude * sin(phase))
+                }, out)
+                if k > 250 { peak = max(peak, out[0].map(abs).max() ?? 0) }
+            }
+            return peak
+        }
+        // 1:2 expander at -20 dB: a tone 10 dB under comes out 20 dB under.
+        let e = SourceGate(on: true, mode: .expander, thresholdDB: -20, rangeDB: 60, ratio: 2, attackMS: 1, holdMS: 0, releaseMS: 50)
+        XCTAssertEqual(try level(e, amplitude: 0.0316, hz: 1000), 0.01, accuracy: 0.0015)
+        XCTAssertEqual(try level(e, amplitude: 0.3, hz: 1000), 0.3, accuracy: 0.003)
+        // A gate keyed through a 2 kHz high-pass stays shut for a loud 100 Hz tone but opens for 5 kHz.
+        let g = SourceGate(on: true, thresholdDB: -30, rangeDB: 60, attackMS: 0.5, holdMS: 20, releaseMS: 100, keyHighPassHz: 2000)
+        XCTAssertLessThan(try level(g, amplitude: 0.05, hz: 100), 0.001)
+        XCTAssertEqual(try level(g, amplitude: 0.05, hz: 5000), 0.05, accuracy: 0.002)
+    }
+
     func testMultibandSumsFlatAndCompressesOneBand() throws {
         func run(_ comp: Compressor, hz: Double) throws -> Float {
             let core = RenderCore(sampleRate: 48_000)

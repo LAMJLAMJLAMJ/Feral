@@ -870,7 +870,8 @@ final class Engine {
                                firstInputChannel: config.firstInputChannel, firstOutputChannel: config.firstOutputChannel,
                                load: core.stats().maxLoad,
                                inputReduction: core.readReduction(inputs: config.inputs).map { ($0 * 10).rounded() / 10 },
-                               inputBandReduction: core.readBandReduction(inputs: config.inputs).map { $0.map { ($0 * 10).rounded() / 10 } })
+                               inputBandReduction: core.readBandReduction(inputs: config.inputs).map { $0.map { ($0 * 10).rounded() / 10 } },
+                               gateReduction: core.readGateReduction(inputs: config.inputs).map { (min($0, 80) * 10).rounded() / 10 })
         server?.send(.meters(frame: frame), to: clients)
     }
 

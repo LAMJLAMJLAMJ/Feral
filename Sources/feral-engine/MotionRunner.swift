@@ -114,8 +114,15 @@ final class MotionRunner {
         // Timecode triggers the clock has just passed.
         if let last = lastClock {
             for trig in MotionPlayer.triggers(scene().show.motion, from: last, to: t) {
-                trigger(trig.action, "timecode trigger \(trig.name ?? Timecode(seconds: trig.seconds).description)")
+                trigger(trig.action, "timecode trigger \(trig.name ?? Timecode.label(trig.seconds, fps: scene().show.motion.tempo.fps))")
             }
+        }
+        // Chase: a jump (back, or a second or more ahead) recalls what should be up at the new time.
+        if let last = lastClock, t < last - 0.5 || t - last >= 1, scene().show.motion.tempo.chase,
+           let hit = MotionPlayer.chase(scene(), at: t) {
+            let fps = scene().show.motion.tempo.fps
+            trigger(.recall(snapshot: hit.snapshot.id.uuidString, fadeSeconds: 0),
+                    "timecode chase to \(Timecode.label(t, fps: fps)) (trigger at \(Timecode.label(hit.trigger.seconds, fps: fps)))")
         }
         // Timecode can ease back a little; only a real jump back moves where triggers count from.
         if let last = lastClock, t > last - 0.5 { lastClock = max(last, t) } else { lastClock = t }
