@@ -98,6 +98,8 @@ public struct SpeakerConfig: Codable, Equatable {
     /// The limiter's threshold in dB re full scale (peak); none means no limiter.
     public var limiterDB: Double?
     public var limiterReleaseMS: Double
+    /// The speaker set (by name, in engine.json's speakerSets) Robin Plus applies to it.
+    public var set: String?
 
     public init(output: Int, name: String? = nil, position: Position, delayMS: Double = 0, trimDB: Double = 0,
                 invert: Bool = false, mute: Bool = false, eq: [EQBand] = [], limiterDB: Double? = nil,
@@ -107,7 +109,7 @@ public struct SpeakerConfig: Codable, Equatable {
         self.limiterDB = limiterDB; self.limiterReleaseMS = limiterReleaseMS
     }
 
-    enum CodingKeys: String, CodingKey { case output, name, position, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS }
+    enum CodingKeys: String, CodingKey { case output, name, position, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS, set }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -121,6 +123,7 @@ public struct SpeakerConfig: Codable, Equatable {
         eq = try c.decodeIfPresent([EQBand].self, forKey: .eq) ?? []
         limiterDB = try c.decodeIfPresent(Double.self, forKey: .limiterDB)
         limiterReleaseMS = try c.decodeIfPresent(Double.self, forKey: .limiterReleaseMS) ?? 200
+        set = try c.decodeIfPresent(String.self, forKey: .set)
     }
 
     /// "L (output 3)" or "output 3".
@@ -205,6 +208,13 @@ public struct GroupConfig: Codable, Equatable {
     /// none is +x. The show sets it from its listener.
     public var panAxis: Position?
 
+    // Robin Plus
+    /// Off: no calculated delays (only the speaker sets' over-delays).
+    public var calculateDelays: Bool = true
+    /// Off: every speaker at fixedLevelDB (and its trim in the group), whatever the source's position.
+    public var calculateLevels: Bool = true
+    public var fixedLevelDB: Double = 0
+
     public init(name: String, renderer: Renderer, speakers: String, gainDB: Double = 0, weightsDB: [String: Double] = [:],
                 precedenceMS: Double = 10, rolloff: Double = 1, referenceDistance: Double? = nil,
                 distanceOffset: Double? = nil, reference: Position? = nil, dimensions: Int? = nil,
@@ -219,7 +229,8 @@ public struct GroupConfig: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case name, renderer, speakers, gainDB, weightsDB, precedenceMS, rolloff, referenceDistance, distanceOffset,
-             reference, dimensions, blur, rolloffDB, neighbours, spread, tightness, panLawDB, panAxis
+             reference, dimensions, blur, rolloffDB, neighbours, spread, tightness, panLawDB, panAxis,
+             calculateDelays, calculateLevels, fixedLevelDB
     }
 
     public init(from decoder: Decoder) throws {
@@ -244,6 +255,9 @@ public struct GroupConfig: Codable, Equatable {
         spread = try c.decodeIfPresent(Double.self, forKey: .spread) ?? d.spread
         tightness = try c.decodeIfPresent(Double.self, forKey: .tightness) ?? d.tightness
         panLawDB = try c.decodeIfPresent(Double.self, forKey: .panLawDB) ?? d.panLawDB
+        calculateDelays = try c.decodeIfPresent(Bool.self, forKey: .calculateDelays) ?? true
+        calculateLevels = try c.decodeIfPresent(Bool.self, forKey: .calculateLevels) ?? true
+        fixedLevelDB = try c.decodeIfPresent(Double.self, forKey: .fixedLevelDB) ?? 0
         panAxis = try c.decodeIfPresent(Position.self, forKey: .panAxis)
     }
 }

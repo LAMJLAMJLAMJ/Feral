@@ -82,4 +82,43 @@ final class AudienceTests: XCTestCase {
         twice.groups.append(GroupConfig(name: "Fill", renderer: .delay, speakers: "1"))
         XCTAssertThrowsError(try twice.validate(), "a speaker in a Robin Plus and a Delay group")
     }
+
+    func testSpeakerSetsReachTheRenderer() throws {
+        let mains = [Speaker(number: 1, output: 1, position: Position(-6, 0, 6)), Speaker(number: 2, output: 2, position: Position(6, 0, 6))]
+        var state = ShowState(show: Show(name: "S"), system: SystemLayer(speakers: mains))
+        let group = SpeakerGroup(number: 1, name: "PA", renderer: .robinPlus, speakers: mains.map(\.id))
+        try state.apply(.setGroup(group: group))
+        try state.apply(.setSource(source: Source(number: 1, input: 1, position: Position(-4, -3, 1.7), sends: [GroupSend(group: group.id)])))
+        func taps() throws -> [SpatialRenderer.Tap] {
+            var base = EngineConfig()
+            base.inputs = 2; base.outputs = 2
+            let c = state.engineConfig(base: base)
+            try c.validate()
+            return try SpatialRenderer(config: c).allTaps[0].sorted { $0.output < $1.output }
+        }
+        let plain = try taps()
+        let set = SpeakerSet(number: 1, name: "Frontal", overDelayMS: 4)
+        try state.apply(.setSpeakerSet(set: set))
+        var right = mains[1]
+        right.set = set.id
+        try state.apply(.setSpeaker(speaker: right))
+        XCTAssertEqual(state.engineConfig(base: EngineConfig()).speakers[1].set, "Frontal")
+        let more = try taps()
+        XCTAssertEqual(more[0].delay, plain[0].delay, accuracy: 1e-12)
+        XCTAssertEqual(more[1].delay, plain[1].delay + 0.004, accuracy: 1e-12)
+        XCTAssertThrowsError(try state.apply(.setSpeakerSet(set: SpeakerSet(number: 2, name: "Frontal"))), "two sets with one name")
+
+        var fixed = group
+        fixed.calculateLevels = false
+        fixed.fixedLevelDB = -6
+        fixed.calculateDelays = false
+        try state.apply(.setGroup(group: fixed))
+        let flat = try taps()
+        XCTAssertEqual(flat.map(\.delay)[0], 0, accuracy: 1e-12)
+        XCTAssertEqual(flat.map(\.delay)[1], 0.004, accuracy: 1e-12, "only the over-delay")
+        for t in flat { XCTAssertEqual(20 * log10(Double(t.gain)), -6, accuracy: 1e-3) }
+
+        try state.apply(.removeSpeakerSet(id: set.id))
+        XCTAssertNil(state.speaker(right.id)?.set)
+    }
 }

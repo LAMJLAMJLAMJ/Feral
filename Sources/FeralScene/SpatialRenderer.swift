@@ -111,8 +111,12 @@ public final class SpatialRenderer {
         let centre: Position
         /// Robin Plus: the seats over every audience area.
         let seats: [feral_point]
+        /// Robin Plus: each speaker's set settings, with the group's switches.
+        let robin: [feral_robin_speaker]
+        let reference: Position
 
-        init(_ config: GroupConfig, speakers: [SpeakerConfig], outputs: [Int], audience: [AudienceArea]) throws {
+        init(_ config: GroupConfig, speakers: [SpeakerConfig], outputs: [Int], audience: [AudienceArea],
+             sets: [SpeakerSet]) throws {
             let points = speakers.map { $0.position.c }
             self.config = config
             self.outputs = outputs
@@ -131,6 +135,13 @@ public final class SpatialRenderer {
             }
             centre = config.reference ?? Group.defaultReference(speakers)
             seats = config.renderer == .robinPlus ? audience.flatMap { $0.seats() }.map(\.c) : []
+            reference = config.reference ?? Group.defaultReference(speakers)
+            robin = speakers.map { s in
+                var r = s.set.flatMap { n in sets.first { $0.name == n } }?.robin ?? feral_robin_speaker_default()
+                if !config.calculateDelays { r.fixed_delay = 1 }
+                if !config.calculateLevels { r.fixed_level = 1; r.level_db = config.fixedLevelDB }
+                return r
+            }
             pan = feral_pan_params(reference: (config.reference ?? Group.defaultReference(speakers)).c,
                                    planar: config.dimensions == 2 ? 1 : 0, rolloff: config.rolloff,
                                    reference_distance: config.referenceDistance ?? 0, neighbours: Int32(max(1, config.neighbours)),
@@ -174,7 +185,8 @@ public final class SpatialRenderer {
                 }
                 return s
             }
-            return try Group(g, speakers: speakers, outputs: outs.map { $0 - 1 }, audience: config.audience)
+            return try Group(g, speakers: speakers, outputs: outs.map { $0 - 1 }, audience: config.audience,
+                             sets: config.speakerSets)
         }
         lfeOutputs = try config.lfeOutputs.map { try Routing.channelList($0, limit: config.outputs, side: "output").map { $0 - 1 } } ?? []
         routing = try config.routes.isEmpty ? nil : Routing(routes: config.routes, inputs: config.inputs, outputs: config.outputs)
@@ -422,7 +434,8 @@ public final class SpatialRenderer {
                 precedence: g.config.precedenceMS / 1000, rolloff: g.config.rolloff,
                 reference_distance: g.config.referenceDistance ?? 0, distance_offset: g.config.distanceOffset ?? -1,
                 planar: g.config.dimensions == 2 ? 1 : 0)
-            feral_robin_plus_render(g.points, g.weights, Int32(n), p, &params, g.seats, Int32(g.seats.count), &gains, &delays)
+            feral_robin_plus_render(g.points, g.weights, g.robin, Int32(n), p, &params, g.reference.c, g.seats,
+                                    Int32(g.seats.count), &gains, &delays)
         case .dbap:
             feral_dbap_render(g.points, g.weights, Int32(n), p, g.config.blur, g.config.rolloffDB,
                               g.config.dimensions == 2 ? 1 : 0, &gains)

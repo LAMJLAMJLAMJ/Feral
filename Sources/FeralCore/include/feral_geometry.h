@@ -58,11 +58,38 @@ void feral_delay_render(const feral_point *speakers, const double *weights, int 
 // So at every seat the speakers arrive at, or after, the source's wavefront plus tau_0, and at least
 // one speaker arrives right then; with no seats it is the Delay renderer exactly.
 
-/// Writes count gains and delays (in seconds), as feral_delay_render, with the delays from the
-/// seats. weights may be null (all 1). With seat_count 0 (or seats null) it is feral_delay_render.
-void feral_robin_plus_render(const feral_point *speakers, const double *weights, int count, feral_point source,
-                             const feral_delay_params *params, const feral_point *seats, int seat_count,
-                             float *gains, double *delays);
+// Speaker sets (TiMax's speaker types) adjust their speakers on top of that, each speaker by its own
+// set's settings, in dB (0 changes nothing):
+//   distance:   the level falls distance_db per doubling of |p_s - p_k| beyond d_r, in place of the
+//               group's rolloff (below 0: the group's rolloff)
+//   angle:      angle_db per degree between the source and the speaker, seen from the reference point
+//   mix-minus:  mix_minus_db per millisecond the speaker would have to play BEFORE the precedence
+//               to be in time, (D_0 - D_k) / c when D_k < D_0 (only with a fixed distance_offset,
+//               such as 0 for a live source: the speakers it has walked past fade away)
+//   over-delay: over_delay seconds more delay on every speaker of the set
+// and two switches: fixed_delay non-zero plays the set's speakers with no calculated delay (only
+// the over-delay), and fixed_level non-zero plays them at level_db (and their weight) whatever
+// the distance, angle or mix-minus.
+
+typedef struct feral_robin_speaker {
+    double distance_db;
+    double angle_db;
+    double mix_minus_db;
+    double over_delay;
+    int fixed_delay;
+    int fixed_level;
+    double level_db;
+} feral_robin_speaker;
+
+/// The settings with no effect: the group's rolloff, no angle or mix-minus, no over-delay.
+feral_robin_speaker feral_robin_speaker_default(void);
+
+/// Writes count gains and delays (in seconds). weights and sets may be null (all 1, no sets);
+/// reference is the point angles are seen from. With no seats (seat_count 0 or seats null) and no
+/// sets it is feral_delay_render.
+void feral_robin_plus_render(const feral_point *speakers, const double *weights, const feral_robin_speaker *sets,
+                             int count, feral_point source, const feral_delay_params *params, feral_point reference,
+                             const feral_point *seats, int seat_count, float *gains, double *delays);
 
 // ----- DBAP ---------------------------------------------------------------------------------------
 //

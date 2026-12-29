@@ -81,6 +81,8 @@ public struct EngineConfig: Codable, Equatable {
     public var monitor: MonitorSettings?
     /// Where the audience is, for Robin Plus groups.
     public var audience: [AudienceArea] = []
+    /// Speaker sets (TiMax speaker types) for Robin Plus; speakers name theirs with "set".
+    public var speakerSets: [SpeakerSet] = []
     /// The reverb's rooms (set from the show; not in engine.json).
     public var rooms: [RoomConfig] = []
 
@@ -131,7 +133,7 @@ public struct EngineConfig: Codable, Equatable {
         case device, sampleRate, bufferFrames, inputs, outputs, firstInputChannel, firstOutputChannel, inputPatch, outputPatch, routes,
              refuseAggregateDevices, testSignal, testSignalDB, testSignalHz, speakers, groups, sources, lfeOutputs,
              airTemperatureC, delayGlidePercent, delayJumpMS, delayCrossfadeMS, groupCrossfadeMS, testMotion, show,
-             controlAddress, controlPort, oscAddress, oscPort, midi, midiInputs, renderThreads, monitor, audience
+             controlAddress, controlPort, oscAddress, oscPort, midi, midiInputs, renderThreads, monitor, audience, speakerSets
     }
 
     /// Every key is optional in the file; missing ones take the defaults above.
@@ -172,6 +174,7 @@ public struct EngineConfig: Codable, Equatable {
         renderThreads = try c.decodeIfPresent(Int.self, forKey: .renderThreads)
         monitor = try c.decodeIfPresent(MonitorSettings.self, forKey: .monitor)
         audience = try c.decodeIfPresent([AudienceArea].self, forKey: .audience) ?? []
+        speakerSets = try c.decodeIfPresent([SpeakerSet].self, forKey: .speakerSets) ?? []
     }
 
     /// True when sources are rendered to speaker groups, rather than only the fixed routing played.
@@ -282,6 +285,11 @@ public struct EngineConfig: Codable, Equatable {
         try monitor?.check(outputChannels: outputChannels)
         guard (-30...50).contains(airTemperatureC) else { throw ConfigError("airTemperatureC must be from -30 to 50") }
         for a in audience { try a.check() }
+        for s in speakerSets { try s.check() }
+        guard Set(speakerSets.map(\.name)).count == speakerSets.count else { throw ConfigError("two speaker sets have one name") }
+        for s in speakers { if let n = s.set, !speakerSets.contains(where: { $0.name == n }) {
+            throw ConfigError("speaker \(s.label) is in speaker set \(n), which is not in speakerSets")
+        } }
 
         var speakerOutputs = Set<Int>()
         for s in speakers {
@@ -316,6 +324,7 @@ public struct EngineConfig: Codable, Equatable {
                     delaySpeakers[o] = g.name
                 }
                 guard (0...200).contains(g.precedenceMS) else { throw ConfigError("group \(g.name): precedenceMS must be from 0 to 200") }
+                guard (-60...20).contains(g.fixedLevelDB) else { throw ConfigError("group \(g.name): fixedLevelDB must be from -60 to 20") }
             }
             if let d = g.dimensions, d != 2 && d != 3 { throw ConfigError("group \(g.name): dimensions must be 2 or 3") }
             guard g.neighbours >= 1, (0...360).contains(g.spread), (1...100).contains(g.tightness) else {

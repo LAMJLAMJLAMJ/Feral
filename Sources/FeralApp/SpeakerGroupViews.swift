@@ -183,6 +183,7 @@ struct OutputGroupInspector: View {
             Section(group.renderer.title) { settings }
             if group.renderer == .robinPlus {
                 AudienceAreasSection(model: model, areas: state.system.audience)
+                SpeakerSetsSection(model: model, state: state)
             }
             Section {
                 ForEach(state.system.speakers.sorted { $0.number < $1.number }) { s in speakerRow(s) }
@@ -214,6 +215,18 @@ struct OutputGroupInspector: View {
     private var settings: some View {
         switch group.renderer {
         case .delay, .robinPlus:
+            if group.renderer == .robinPlus {
+                Toggle("Calculate delays", isOn: Binding(get: { group.calculateDelays }, set: { v in set { $0.calculateDelays = v } }))
+                    .help("Off: no delay from the source's position; only each speaker set's over-delay")
+                Toggle("Calculate levels", isOn: Binding(get: { group.calculateLevels }, set: { v in set { $0.calculateLevels = v } }))
+                    .help("Off: every speaker plays at the fixed level below (plus its trim in this group), wherever the source is")
+                if !group.calculateLevels {
+                    LabeledContent("Fixed level") {
+                        LevelSlider(value: group.fixedLevelDB, range: -60...20, step: 0.5, unit: "dB") { v in set { $0.fixedLevelDB = v } }
+                    }
+                    .help("The level of every speaker in the group, before its trim")
+                }
+            }
             flatPicker
             LabeledContent("Precedence") {
                 LevelSlider(value: group.precedenceMS, range: 0...50, step: 0.5, unit: "ms") { v in set { $0.precedenceMS = v } }
@@ -333,6 +346,18 @@ struct OutputGroupInspector: View {
                 }
             }
             Spacer()
+            if member && group.renderer == .robinPlus {
+                Picker("Set", selection: Binding(get: { s.set }, set: { v in
+                    var sp = s
+                    sp.set = v
+                    model.apply(.setSpeaker(speaker: sp))
+                })) {
+                    Text("No set").tag(UUID?.none)
+                    ForEach(state.system.speakerSets) { set in Text(set.name).tag(UUID?.some(set.id)) }
+                }
+                .labelsHidden().frame(width: 96)
+                .help("\(s.label)'s speaker set: Robin Plus applies the set's distance, angle, mix-minus and over-delay")
+            }
             if member {
                 DragValue(value: trim, range: -40...10, step: 0.5, reset: 0, text: { String(format: "%+.1f dB", $0) },
                           help: "\(s.label)'s trim in \(group.name)") { v in
@@ -430,6 +455,73 @@ private struct NameField: View {
             .onSubmit { if !text.isEmpty && text != name { set(text) } }
             .onAppear { text = name }
             .onChange(of: name) { _, n in text = n }
+    }
+}
+/// The show's speaker sets (TiMax speaker types): settings Robin Plus applies to every speaker in a
+/// set. Speakers join a set with the picker beside them in a Robin Plus group's speaker list.
+struct SpeakerSetsSection: View {
+    @ObservedObject var model: EngineModel
+    let state: ShowState
+
+    var body: some View {
+        Section {
+            ForEach(state.system.speakerSets) { set in
+                DisclosureGroup {
+                    NameField(name: set.name) { n in change(set) { $0.name = n } }
+                    Toggle("Distance: the group's roll-off", isOn: Binding(get: { set.distanceDB == nil },
+                                                                           set: { on in change(set) { $0.distanceDB = on ? nil : 3 } }))
+                    if let d = set.distanceDB {
+                        LabeledContent("Distance") {
+                            LevelSlider(value: d, range: 0...12, step: 0.5, unit: "dB", format: { String(format: "%.1f dB per doubling", $0) }) { v in
+                                change(set) { $0.distanceDB = v }
+                            }
+                        }
+                        .help("How much quieter per doubling of the source's distance, in place of the group's roll-off")
+                    }
+                    LabeledContent("Angle") {
+                        LevelSlider(value: set.angleDB, range: 0...2, step: 0.01, unit: "dB", format: { String(format: "%.2f dB per degree", $0) }) { v in
+                            change(set) { $0.angleDB = v }
+                        }
+                    }
+                    .help("How much quieter per degree between the source and the speaker, seen from the listener")
+                    LabeledContent("Mix-minus") {
+                        LevelSlider(value: set.mixMinusDB, range: 0...6, step: 0.1, unit: "dB", format: { String(format: "%.1f dB per early ms", $0) }) { v in
+                            change(set) { $0.mixMinusDB = v }
+                        }
+                    }
+                    .help("How much quieter per millisecond the speaker would have to play early to be in time: speakers a live source has walked past fade away. Needs the distance offset at 0 (not automatic).")
+                    LabeledContent("Over-delay") {
+                        LevelSlider(value: set.overDelayMS, range: 0...30, step: 0.5, unit: "ms") { v in change(set) { $0.overDelayMS = v } }
+                    }
+                    .help("More delay on every speaker in the set, beyond what is calculated, to help the source's image")
+                    let members = state.system.speakers.filter { $0.set == set.id }
+                    Text(members.isEmpty ? "No speakers yet: pick this set beside speakers in the list below."
+                         : members.sorted { $0.number < $1.number }.map(\.label).joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Delete set", role: .destructive) { model.apply(.removeSpeakerSet(id: set.id)) }
+                } label: {
+                    HStack {
+                        Text(set.label)
+                        Spacer()
+                        Text("\(state.system.speakers.filter { $0.set == set.id }.count) speakers").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Button("Add speaker set") {
+                let n = state.nextSpeakerSetNumber
+                model.apply(.setSpeakerSet(set: SpeakerSet(number: n, name: "Set \(n)")))
+            }
+        } header: {
+            Text("Speaker sets")
+        } footer: {
+            Text("Like TiMax's speaker types: settings go by set, not by speaker. Speakers in no set use the group's settings only.")
+        }
+    }
+
+    private func change(_ set: SpeakerSet, _ edit: (inout SpeakerSet) -> Void) {
+        var s = set
+        edit(&s)
+        if s != set { model.apply(.setSpeakerSet(set: s)) }
     }
 }
 #endif
