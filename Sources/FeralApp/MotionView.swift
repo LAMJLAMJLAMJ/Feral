@@ -719,6 +719,7 @@ private struct MotionClipInspector: View {
         LabeledContent(title) {
             HStack(spacing: 4) {
                 NumberField(title: title, value: value) { v in set { change(&$0, v) } }
+                    .labelsHidden()
                     .frame(width: 64)
                 if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
             }
@@ -792,7 +793,7 @@ private struct MotionClipInspector: View {
             Section("Timing") {
                 LabeledContent("Length") {
                     HStack(spacing: 4) {
-                        NumberField(title: "Length", value: clip.length) { v in set { $0.length = max(v, 0.01) } }.frame(width: 64)
+                        NumberField(title: "Length", value: clip.length) { v in set { $0.length = max(v, 0.01) } }.labelsHidden().frame(width: 64)
                         Picker("", selection: Binding(get: { clip.unit }, set: { v in set { $0.unit = v } })) {
                             ForEach(MotionUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
@@ -965,7 +966,7 @@ struct CueMotionSection: View {
                 .labelsHidden()
                 .frame(width: 90)
                 Text("scene")
-                TextField("Row", text: $row).frame(width: 50)
+                TextField("Row", text: $row, prompt: Text("row")).labelsHidden().frame(width: 50)
                 Button("Add") {
                     var c = cue
                     c.motion.append(MotionAction(verb, row: row))
