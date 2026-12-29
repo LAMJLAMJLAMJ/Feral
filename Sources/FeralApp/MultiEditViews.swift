@@ -221,6 +221,13 @@ struct MultiSourceInspector: View {
                 }
             }
             Section {
+                LiveGateControls(model: model, meters: model.meters, source: first, also: others)
+            } header: {
+                Text("Gate")
+            } footer: {
+                Text("Shows \(first.label)'s gate. A change gives every selected source this gate.")
+            }
+            Section {
                 LiveEQControls(model: model, spectrum: model.spectrum, source: first, also: others)
             } header: {
                 Text("EQ")

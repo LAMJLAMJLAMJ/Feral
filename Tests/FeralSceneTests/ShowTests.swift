@@ -500,6 +500,88 @@ final class ShowTests: XCTestCase {
         XCTAssertNil(snap.sources[0].values.delayMS)
     }
 
+    func testSnapshotScopePerSourceGroupsAndRooms() throws {
+        var state = try imported()
+        let ids = state.show.sources.map(\.id)
+        let room = Room(number: 1, name: "Hall")
+        let room2 = Room(number: 2, name: "Plate")
+        try state.apply(.setRoom(room: room))
+        try state.apply(.setRoom(room: room2))
+        try state.apply(.captureSnapshot(capture: SnapshotCapture(number: 1, name: "Some", sources: [ids[1]], fields: [.position, .gate, .rooms],
+                                                                  rooms: [room2.id])))
+        var snap = try XCTUnwrap(state.show.snapshots.first)
+        XCTAssertEqual(snap.rooms.map(\.id), [room2.id], "only the room asked for")
+        XCTAssertEqual(snap.sources[0].values.gate, .off)
+
+        // Adding sources gives them the snapshot's fields, in show order.
+        snap = state.snapshot(snap, including: [ids[2], ids[0]], true)
+        XCTAssertEqual(snap.sources.map(\.id), ids)
+        XCTAssertEqual(state.fields(of: snap, source: ids[0]), [.position, .gate])
+        // One cell: Keys also stores its level; Vox stops storing its position.
+        snap = state.snapshot(snap, source: ids[2], storing: .gain, true)
+        snap = state.snapshot(snap, source: ids[1], storing: .position, false)
+        XCTAssertEqual(state.fields(of: snap, source: ids[2]), [.position, .gate, .gain])
+        XCTAssertEqual(state.fields(of: snap, source: ids[1]), [.gate])
+        XCTAssertEqual(state.fieldCounts(of: snap)[.position], 2)
+        XCTAssertEqual(state.fieldCounts(of: snap)[.gain], 1)
+        // Rooms one by one.
+        snap = state.snapshot(snap, room: room.id, true)
+        XCTAssertEqual(snap.rooms.map(\.id), [room.id, room2.id])
+        snap = state.snapshot(snap, room: room2.id, false)
+        XCTAssertEqual(snap.rooms.map(\.id), [room.id])
+        // Taking a source out, and a source left with no fields stays in scope.
+        snap = state.snapshot(snap, including: [ids[0]], false)
+        XCTAssertNil(state.fields(of: snap, source: ids[0]))
+        snap = state.snapshot(snap, source: ids[1], storing: .gate, false)
+        XCTAssertEqual(state.fields(of: snap, source: ids[1]), [])
+        // Updating keeps each source's own fields and the rooms, with today's values.
+        let gate = SourceGate(on: true, thresholdDB: -30)
+        try state.apply(.updateSources(updates: [SourceUpdate(id: ids[2], values: SourceValues(gainDB: -9, gate: gate))]))
+        let again = state.updated(snap)
+        XCTAssertEqual(again.sources.map(\.id), [ids[1], ids[2]])
+        XCTAssertEqual(again.sources[1].values.gainDB, -9)
+        XCTAssertEqual(again.sources[1].values.gate, gate)
+        XCTAssertEqual(state.fields(of: again, source: ids[2]), [.position, .gate, .gain])
+        XCTAssertEqual(again.rooms.map(\.id), [room.id])
+    }
+
+    func testGateIsStoredRecalledAndSharedByAStereoPair() throws {
+        var state = try imported()
+        let vox = state.show.sources[1].id
+        let gate = SourceGate(on: true, mode: .expander, thresholdDB: -35, rangeDB: 30, ratio: 3, keyHighPassHz: 120)
+        try state.apply(.updateSources(updates: [SourceUpdate(id: vox, values: SourceValues(gate: gate))]))
+        XCTAssertEqual(state.source(vox)?.gate, gate)
+        XCTAssertEqual(state.sourceConfig(try XCTUnwrap(state.source(vox))).gate, gate)
+        // A bad value is refused.
+        XCTAssertThrowsError(try state.apply(.updateSources(updates: [SourceUpdate(id: vox, values: SourceValues(gate: SourceGate(rangeDB: 200)))])))
+        // It round-trips through show.json.
+        let data = try JSONEncoder().encode(state.show)
+        let back = try JSONDecoder().decode(Show.self, from: data)
+        XCTAssertEqual(back.sources[1].gate, gate)
+    }
+
+    func testAFadeMovesTheGate() {
+        let a = SourceValues(gate: .off)
+        let b = SourceValues(gate: SourceGate(on: true, mode: .expander, thresholdDB: -20, rangeDB: 40, attackMS: 1, releaseMS: 400,
+                                              keyHighPassHz: 80))
+        let q = SnapshotFade.values(from: a, to: b, at: 0.25)
+        XCTAssertEqual(q.gate?.on, true, "a gate turning on does so at the start, with no range")
+        XCTAssertEqual(q.gate?.rangeDB ?? 0, 10, accuracy: 1e-9)
+        XCTAssertEqual(q.gate?.thresholdDB, -20, "a gate turning on has its new settings at once, only the range grows")
+        XCTAssertEqual(q.gate?.mode, .expander)
+        XCTAssertEqual(q.gate?.keyHighPassHz, 80)
+        let other = SourceValues(gate: SourceGate(on: true, thresholdDB: -40, rangeDB: 40, keyHighPassHz: 320))
+        XCTAssertEqual(SnapshotFade.values(from: b, to: other, at: 0.5).gate?.thresholdDB ?? 0, -30, accuracy: 1e-9)
+        XCTAssertEqual(SnapshotFade.values(from: b, to: other, at: 0.5).gate?.keyHighPassHz ?? 0, 160, accuracy: 1e-6)
+        XCTAssertEqual(SnapshotFade.values(from: b, to: other, at: 0.4).gate?.mode, .expander)
+        XCTAssertEqual(SnapshotFade.values(from: b, to: other, at: 0.6).gate?.mode, .gate)
+        XCTAssertEqual(SnapshotFade.values(from: a, to: b, at: 1), b)
+        let back = SnapshotFade.values(from: b, to: a, at: 0.5)
+        XCTAssertEqual(back.gate?.on, true)
+        XCTAssertEqual(back.gate?.rangeDB ?? 0, 20, accuracy: 1e-9)
+        XCTAssertEqual(SnapshotFade.values(from: b, to: a, at: 1), a)
+    }
+
     func testGroupsAreBuiltUpASpeakerAtATime() throws {
         var state = try imported()
         let base = try config()

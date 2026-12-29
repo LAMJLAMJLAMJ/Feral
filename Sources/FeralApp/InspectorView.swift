@@ -328,13 +328,16 @@ struct SourceInspector: View {
                 }
                 .help("Delays the source (0 to 1000 ms; the slider goes to 200, type more) so the PA lands just after its sound on stage")
             }
+            Section("Gate") {
+                LiveGateControls(model: model, meters: meters, source: source)
+            }
             Section {
                 LiveEQControls(model: model, spectrum: model.spectrum, source: source)
             } header: {
                 Text("EQ")
             } footer: {
                 if state.stereoPartner(of: source.id) != nil {
-                    Text("A stereo pair's level, mute, EQ and compressor are always the same on both sides.")
+                    Text("A stereo pair's level, mute, gate, EQ and compressor are always the same on both sides.")
                 }
             }
             Section("Compressor") {
@@ -484,20 +487,9 @@ struct SnapshotInspector: View {
                 Picker("Curve", selection: Binding(get: { snapshot.curve }, set: { v in set { $0.curve = v } })) {
                     ForEach(FadeCurve.allCases, id: \.self) { Text(curveName($0)).tag($0) }
                 }
-                LabeledContent("Sources", value: "\(snapshot.sources.count)")
-                if !snapshot.rooms.isEmpty { LabeledContent("Rooms", value: "\(snapshot.rooms.count)") }
             }
-            Section {
-                let stored = state.fields(of: snapshot)
-                ForEach(SnapshotField.allCases, id: \.self) { f in
-                    Toggle(fieldName(f), isOn: Binding(get: { stored.contains(f) },
-                                                       set: { on in model.apply(.setSnapshot(snapshot: state.snapshot(snapshot, storing: f, on))) }))
-                }
-            } header: {
-                Text("Stores")
-            } footer: {
-                Text("Turning a field on stores it from the sources as they are now. A recall only changes the fields it stores.")
-            }
+            SnapshotScopeSections(model: model, state: state, snapshot: snapshot)
+            TimecodeTriggerSection(model: model, state: state, target: .snapshot(snapshot))
             Section {
                 Button("Recall over \(snapshot.fadeSeconds.short) s") { model.recall(snapshot) }
                 Button("Recall now") { model.recall(snapshot, fadeSeconds: 0) }
@@ -553,6 +545,7 @@ struct CueInspector: View {
                        isOn: Binding(get: { cue.reclaim }, set: { v in set { $0.reclaim = v } }))
             }
             CueMotionSection(model: model, state: state, cue: cue)
+            TimecodeTriggerSection(model: model, state: state, target: .cue(cue))
             Section {
                 Button("GO this cue") { model.go(cue.id.uuidString) }
                 Button("Delete", role: .destructive) {
@@ -632,6 +625,7 @@ func fieldName(_ f: SnapshotField) -> String {
     case .sends: return "Sends"
     case .lfe: return "LFE send"
     case .input: return "Input (trim, polarity, delay)"
+    case .gate: return "Gate"
     case .eq: return "EQ"
     case .compressor: return "Compressor"
     case .distance: return "Distance modelling"
@@ -876,7 +870,7 @@ struct StereoSection: View {
         } header: {
             Text("Stereo")
         } footer: {
-            Text(group.linked ? "Level, trim, delay, EQ and compressor are always the same on both sides. The name, Feral input and position below are this side's."
+            Text(group.linked ? "Level, trim, delay, gate, EQ and compressor are always the same on both sides. The name, Feral input and position below are this side's."
                  : "Unpaired: drag or edit each side's position on its own. Pair again to move them together from where they are.")
                 .font(.caption).foregroundStyle(.secondary)
         }
