@@ -3,8 +3,8 @@
 // Draws the speakers and sources as the Feral app's plan does (x to the right, y down, the stage at
 // the top) and sends OSC to the engine when you drag a source:
 //   /feral/source/{n}/xyz x y z
-// It also reads what the engine sends back to subscribers (UDP 9300 in the patch), so sources moved
-// by cues or by the app move here too.
+// It also reads what the engine sends back to subscribers (UDP 9300 in the patch): the speaker
+// layout (/feral/speakers, /feral/speaker/{n}) and source moves by cues or by the app.
 //
 // Messages in:
 //   select n            pick source n (for height and orbit)
@@ -24,7 +24,8 @@ mgraphics.init();
 mgraphics.relative_coords = 0;
 mgraphics.autofill = 0;
 
-// examples/stage-test.feralshow, used until a show is dropped on the patch.
+// examples/stage-test.feralshow, drawn until the engine sends its speakers (on subscribing, and
+// whenever a speaker is added, moved or removed).
 var speakers = [
     { n: 1, name: "Main 1", x: -10.5, y: 0, z: 5 },
     { n: 2, name: "Main 2", x: -7.5, y: 0, z: 5 },
@@ -59,6 +60,8 @@ var sources = [
 ];
 var colours = [[1, 0.55, 0.2], [0.3, 0.8, 1], [0.6, 1, 0.4], [1, 0.4, 0.8], [1, 0.9, 0.3], [0.7, 0.6, 1]];
 
+var incoming = null;     // a speaker layout arriving from the engine
+var fromEngine = false;  // the speakers came from Feral, not the built-in stage-test list
 var picked = 0;          // index into sources
 var dragging = -1;       // index being dragged, or -1
 var view = { x0: -12.5, x1: 12.5, y0: -2, y1: 22 };   // metres shown
@@ -277,7 +280,21 @@ function anything() {
     var addr = messagename;
     var p = String(addr).split("/");   // ["", "feral", "source", "1", "xyz"]
     if (p[1] !== "feral") return;
-    if (p[2] === "source" && p[4] === "xyz" && args.length >= 3) {
+    if (p[2] === "speakers" && p.length === 3) {
+        // The engine's whole layout follows: one /feral/speaker/{n} for each.
+        incoming = { expected: args.length ? args[0] : 0, list: [] };
+        if (incoming.expected === 0) takeSpeakers();
+    } else if (p[2] === "speaker" && p.length === 4 && args.length >= 3) {
+        var sp = { n: parseInt(p[3], 10), name: args.length > 3 ? String(args[3]) : "", x: args[0], y: args[1], z: args[2] };
+        if (incoming) {
+            incoming.list.push(sp);
+            if (incoming.list.length >= incoming.expected) takeSpeakers();
+        } else {
+            var k = speakerIndex(sp.n);
+            if (k < 0) speakers.push(sp); else speakers[k] = sp;
+            mgraphics.redraw();
+        }
+    } else if (p[2] === "source" && p[4] === "xyz" && args.length >= 3) {
         var n = parseInt(p[3], 10), i = indexOf(n);
         if (i < 0) {
             sources.push({ n: n, name: "", x: args[0], y: args[1], z: args[2] });
@@ -302,6 +319,22 @@ function anything() {
 }
 
 // MARK: helpers
+
+function takeSpeakers() {
+    speakers = incoming.list;
+    incoming = null;
+    fromEngine = true;
+    fitView();
+    setStatus(speakers.length + " speakers from Feral");
+    mgraphics.redraw();
+}
+takeSpeakers.local = 1;
+
+function speakerIndex(n) {
+    for (var i = 0; i < speakers.length; i++) if (speakers[i].n === n) return i;
+    return -1;
+}
+speakerIndex.local = 1;
 
 function setOrbit(on) {
     orb.on = on ? 1 : 0;

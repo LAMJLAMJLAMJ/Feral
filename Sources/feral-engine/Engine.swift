@@ -1133,6 +1133,9 @@ final class Engine {
             openShow()
             motion?.showChanged()
             server?.broadcast(.state(state: FullState(seq: seq, show: scene.show, system: scene.system, status: status)))
+            // OSC subscribers get the new show's speakers, sources and cue, as on subscribing.
+            let mapper = ControlMapper(state: scene)
+            for (peer, adm) in subscribers { osc?.send(mapper.dump(adm: adm, status: status), to: peer) }
         }
         // A layout change crossfades, so sources changing groups or renderers move over smoothly.
         do { try publishLayout(fadeFrames: newConfig.groupCrossfadeFrames) } catch { log("reload: \(error)") }
