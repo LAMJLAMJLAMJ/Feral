@@ -106,11 +106,13 @@ final class RoomTests: XCTestCase {
         let config = state.engineConfig(base: base())
         try config.validate()
         XCTAssertEqual(config.sources[0].reverb?.room, 0)
-        XCTAssertEqual(config.sources[0].reverb?.sendDB, -6, "no distance modelling on the send")
-        XCTAssertLessThan(config.sources[0].gainDB, 0, "while the direct sound has it")
+        XCTAssertLessThan(config.sources[0].gainDB, 0, "the direct sound has the distance modelling")
+        XCTAssertEqual(config.sources[0].reverb!.sendDB, -6 + config.sources[0].gainDB / 2, accuracy: 1e-9,
+                       "the tail has half of it")
+        XCTAssertEqual(config.sources[0].reverb!.earlyDB!, config.sources[0].gainDB, accuracy: 1e-9, "the reflections all of it")
         let renderer = try SpatialRenderer(config: config)
         guard let rv = renderer.allReverbs[0] else { return XCTFail("the source plays into the room") }
-        XCTAssertEqual(rv.send, Float(pow(10, -6.0 / 20)), accuracy: 1e-6)
+        XCTAssertEqual(rv.send, Float(pow(10, config.sources[0].reverb!.sendDB / 20)), accuracy: 1e-6)
         XCTAssertEqual(rv.reflections.count, Int(FERAL_MAX_REFLECTIONS))
         let outs = Set(rv.reflections.flatMap { $0.outputs.map(\.output) })
         XCTAssertTrue(outs.isSubset(of: Set(0..<8)), "reflections play on the room's speakers, not the sub")
@@ -149,5 +151,32 @@ final class RoomTests: XCTestCase {
         let on = SnapshotFade.values(from: SourceValues(reverb: .off), to: SourceValues(reverb: other), at: 0.5).reverb!
         XCTAssertEqual(on.room, b)
         XCTAssertEqual(on.sendDB, -31, accuracy: 1e-9)
+    }
+
+    /// Moving a source away with distance modelling on: the direct sound drops most, the reflections
+    /// less, the tail least, so it sounds wetter.
+    func testAFartherSourceSoundsWetter() throws {
+        var state = try show()
+        let hall = Room(number: 1, name: "Hall", width: 60, depth: 60, height: 15)
+        try state.apply(.setRoom(room: hall))
+        let vox = state.show.sources[0]
+        try state.apply(.updateSources(updates: [SourceUpdate(id: vox.id, values: SourceValues(reverb: SourceReverb(room: hall.id)))]))
+        func levels(at y: Double) throws -> (direct: Double, early: Double, tail: Double) {
+            var s = state
+            try s.apply(.updateSources(updates: [SourceUpdate(id: vox.id, values: SourceValues(position: Position(0, y, 1.2)))]))
+            let config = s.engineConfig(base: base())
+            let r = try SpatialRenderer(config: config)
+            // The direct sound's level (its panning's power changes as it leaves the ring of speakers).
+            let direct = pow(10, config.sources[0].gainDB / 10)
+            let rv = try XCTUnwrap(r.allReverbs[0])
+            let early = rv.reflections.reduce(0.0) { sum, f in sum + f.outputs.reduce(0.0) { $0 + Double(f.gain * $1.gain * f.gain * $1.gain) } }
+            return (10 * log10(direct), 10 * log10(early), 20 * log10(Double(rv.send)))
+        }
+        let near = try levels(at: -2), far = try levels(at: -16)
+        let direct = near.direct - far.direct, early = near.early - far.early, tail = near.tail - far.tail
+        XCTAssertEqual(direct, 18, accuracy: 0.5, "6 dB a doubling, 2 m to 16 m")
+        XCTAssertEqual(tail, direct / 2, accuracy: 0.5)
+        XCTAssertGreaterThan(early, tail, "the reflections drop more than the tail")
+        XCTAssertLessThan(early, direct - 3, "but clearly less than the direct sound")
     }
 }

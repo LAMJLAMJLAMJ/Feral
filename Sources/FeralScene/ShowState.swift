@@ -493,10 +493,15 @@ public struct ShowState: Equatable {
                             eq: s.eq, compressor: s.compressor, trimDB: s.trimDB, invert: s.invert, delayMS: s.delayMS,
                             link: stereoPartner(of: s.id).flatMap { source($0)?.input })
         if let air = s.distance?.airDB(at: d), air < 0 { c.airDB = air }
-        // The reverb send has the source's and its groups' levels but no distance modelling.
+        // The reverb follows the distance modelling, less steeply than the direct sound, so a source
+        // sounds wetter as it moves away: the early reflections drop with the direct sound, but each
+        // is also nearer the direct sound's level the farther the source is (its path grows less in
+        // proportion; see ImageSources); the tail drops by half as much as the direct sound.
         if let r = s.reverb, let id = r.room, let k = show.rooms.firstIndex(where: { $0.id == id }) {
             let base = groups.reduce(s.gainDB) { $0 + $1.gainDB }
-            c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB, earlyDB: r.early ? base + r.earlyDB : nil)
+            let distanceDB = s.distance?.levelDB(at: d) ?? 0
+            c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB + distanceDB / 2,
+                                          earlyDB: r.early ? base + r.earlyDB + distanceDB : nil)
         }
         return c
     }

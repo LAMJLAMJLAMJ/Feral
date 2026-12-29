@@ -1506,6 +1506,15 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
                     core->busSignals[bus] = nullptr;
                     continue;
                 }
+                // A reflection that has to come later (its source moved away from the listener or
+                // behind the speakers, or its room came back) jumps there and rises back from
+                // silence over 2 ms: gliding or crossfading would keep playing the shorter delay for a
+                // while, early. Getting earlier glides as usual.
+                if (v.delay.target - v.delay.current > 0.001 * core->sampleRate) {
+                    v.delay.reset(v.delay.target);
+                    v.gain = 0;
+                    v.fadeLeft = std::max(v.fadeLeft, static_cast<int>(0.002 * core->sampleRate));
+                }
                 const float g0 = v.gain;
                 if (v.fadeLeft > frames) {
                     v.gain += (v.target - v.gain) * static_cast<float>(frames) / static_cast<float>(v.fadeLeft);
