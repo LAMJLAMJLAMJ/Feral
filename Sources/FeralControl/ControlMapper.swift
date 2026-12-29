@@ -128,9 +128,15 @@ public struct ControlMapper {
         case "absorption": try count(a, 1, m); r.absorption = try num(a[0], m)
         case "lowdecay": try count(a, 1, m); r.lowDecay = try num(a[0], m)
         case "highdecay": try count(a, 1, m); r.highDecay = try num(a[0], m)
+        case "size" where a.count == 1:
+            // One value: the perceptual size, 0 to 100.
+            r = r.with(.size, try num(a[0], m))
         case "size":
             try count(a, 3, m)
             r.width = try num(a[0], m); r.depth = try num(a[1], m); r.height = try num(a[2], m)
+        case let name where Room.Perceptual(rawValue: name) != nil:
+            try count(a, 1, m)
+            r = r.with(Room.Perceptual(rawValue: name)!, try num(a[0], m))
         case "preset":
             try count(a, 1, m)
             guard let name = a[0].text?.lowercased(), let preset = Room.Preset(rawValue: name) else {

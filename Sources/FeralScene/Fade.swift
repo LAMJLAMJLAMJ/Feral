@@ -27,6 +27,15 @@ public struct SnapshotFade {
     }
 
     public private(set) var parts: [Part]
+
+    public struct RoomPart: Equatable {
+        public let id: UUID
+        public let from: RoomValues
+        public let to: RoomValues
+    }
+
+    /// The rooms it fades (when the snapshot stores rooms).
+    public private(set) var roomParts: [RoomPart]
     public let seconds: Double
     public let curve: FadeCurve
     public let snapshot: UUID
@@ -45,6 +54,27 @@ public struct SnapshotFade {
             if let r = to.reverb?.room, state.room(r) == nil { to.reverb = .off }
             return Part(id: s.id, from: state.values(of: s), to: to)
         }
+        roomParts = snapshot.rooms.compactMap { stored -> RoomPart? in
+            guard let r = state.room(stored.id) else { return nil }
+            return RoomPart(id: r.id, from: RoomValues(r), to: stored)
+        }
+    }
+
+    /// The rooms it fades.
+    public var rooms: [UUID] { roomParts.map(\.id) }
+
+    /// Nothing left to fade.
+    public var isEmpty: Bool { parts.isEmpty && roomParts.isEmpty }
+
+    /// Stops fading these rooms (something else set them).
+    public mutating func removeRooms(_ ids: Set<UUID>) {
+        roomParts.removeAll { ids.contains($0.id) }
+    }
+
+    /// The rooms' values `elapsed` seconds into the fade.
+    public func roomUpdates(at elapsed: Double) -> [RoomValues] {
+        let t = seconds <= 0 ? 1 : curve.apply(elapsed / seconds)
+        return roomParts.map { $0.from.fading(to: $0.to, at: t) }
     }
 
     public var sources: [UUID] { parts.map(\.id) }

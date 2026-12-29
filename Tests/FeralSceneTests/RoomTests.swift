@@ -58,7 +58,7 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(try state.apply(.setRoom(room: hall)), .layout(crossfade: true))
         var changed = hall
         changed.decayS = 5
-        XCTAssertEqual(try state.apply(.setRoom(room: changed)), .layout(crossfade: false), "a change glides in the core")
+        XCTAssertEqual(try state.apply(.setRoom(room: changed)), .rooms, "a change glides in the core, with no rebuild")
         for k in 2...Room.maxRooms { try state.apply(.setRoom(room: Room(number: k, name: "R\(k)"))) }
         XCTAssertThrowsError(try state.apply(.setRoom(room: Room(number: 9, name: "One too many"))))
         var bad = hall
@@ -151,6 +151,86 @@ final class RoomTests: XCTestCase {
         let on = SnapshotFade.values(from: SourceValues(reverb: .off), to: SourceValues(reverb: other), at: 0.5).reverb!
         XCTAssertEqual(on.room, b)
         XCTAssertEqual(on.sendDB, -31, accuracy: 1e-9)
+    }
+
+    func testSnapshotsStoreAndFadeRooms() throws {
+        var state = try show()
+        var hall = Room(number: 1, name: "Hall", decayS: 1, levelDB: -12)
+        try state.apply(.setRoom(room: hall))
+        try state.apply(.captureSnapshot(capture: SnapshotCapture(number: 1, name: "Dry")))
+        let dry = state.show.snapshots[0]
+        XCTAssertEqual(dry.rooms, [RoomValues(hall)], "a snapshot stores every room by default")
+        XCTAssertTrue(state.fields(of: dry).contains(.rooms))
+        XCTAssertTrue(state.snapshot(dry, storing: .rooms, false).rooms.isEmpty)
+        try state.apply(.captureSnapshot(capture: SnapshotCapture(number: 2, name: "Sources only", fields: [.gain])))
+        XCTAssertTrue(state.show.snapshots[1].rooms.isEmpty)
+
+        // Change the room, then fade back to the snapshot: decays glide, levels move in dB.
+        hall.decayS = 4; hall.levelDB = 0; hall.mute = true
+        hall.name = "Renamed"
+        try state.apply(.setRoom(room: hall))
+        let fade = SnapshotFade(snapshot: dry, state: state, seconds: 2)
+        XCTAssertEqual(fade.rooms, [hall.id])
+        let mid = fade.roomUpdates(at: 1)[0]
+        XCTAssertEqual(mid.decayS, 2, accuracy: 1e-9, "4 s to 1 s, halfway on a log scale")
+        XCTAssertEqual(mid.levelDB, -6, accuracy: 1e-9)
+        XCTAssertFalse(mid.mute, "a room being unmuted unmutes at the start")
+        XCTAssertEqual(try state.apply(.updateRooms(updates: [mid])), .rooms)
+        XCTAssertEqual(state.show.rooms[0].decayS, 2, accuracy: 1e-9)
+        XCTAssertEqual(state.show.rooms[0].name, "Renamed", "a recall keeps the room's name")
+        try state.apply(.updateRooms(updates: fade.roomUpdates(at: 2)))
+        XCTAssertEqual(RoomValues(state.show.rooms[0]), dry.rooms[0])
+        XCTAssertEqual(try state.apply(.updateRooms(updates: fade.roomUpdates(at: 2))), .none, "nothing left to change")
+        var gone = mid
+        gone.id = UUID()
+        XCTAssertEqual(try state.apply(.updateRooms(updates: [gone])), .none, "a room that no longer exists is skipped")
+
+        // Setting the room by hand takes it out of a running fade; removing it drops it from snapshots.
+        var running = SnapshotFade(snapshot: dry, state: state, seconds: 2)
+        XCTAssertEqual(Command.setRoom(room: hall).touchedRooms, [hall.id])
+        running.removeRooms([hall.id])
+        XCTAssertTrue(running.isEmpty || running.roomParts.isEmpty)
+        try state.apply(.removeRoom(id: hall.id))
+        XCTAssertTrue(state.show.snapshots[0].rooms.isEmpty)
+
+        // The file keeps them.
+        let snap = Snapshot(number: 3, name: "R", rooms: [RoomValues(Room(number: 1, name: "X"))])
+        XCTAssertEqual(try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(snap)), snap)
+    }
+
+    func testPerceptualControlsAreViewsOfTheSettings() {
+        let hall = Room(number: 1, name: "Hall")
+        for p in Room.Perceptual.allCases {
+            for v in [0.0, 12.5, 50, 87.5, 100] {
+                XCTAssertEqual(hall.with(p, v).perceptual(p), v, accuracy: 1e-6, "\(p) at \(v)")
+            }
+        }
+        let big = hall.with(.size, 90)
+        XCTAssertEqual(big.width / big.depth, hall.width / hall.depth, accuracy: 1e-9, "size keeps the proportions")
+        XCTAssertEqual(big.decayS, hall.decayS, "size leaves the decay alone")
+        XCTAssertEqual(hall.with(.reverberance, 100).decayS, 12, accuracy: 1e-9)
+        XCTAssertLessThan(hall.with(.liveness, 100).absorption, hall.with(.liveness, 0).absorption, "live rooms have hard walls")
+        XCTAssertEqual(hall.with(.envelopment, 50).levelDB, -12, accuracy: 1e-9)
+        var state = ShowState(show: Show(name: "T"))
+        XCTAssertNoThrow(try state.apply(.setRoom(room: hall.with(.size, 100))), "the largest size is a valid room")
+        XCTAssertNoThrow(try state.apply(.setRoom(room: hall.with(.size, 0))), "and the smallest")
+    }
+
+    func testTheRendererUpdatesRoomsInPlace() throws {
+        var state = try show()
+        var hall = Room(number: 1, name: "Hall")
+        try state.apply(.setRoom(room: hall))
+        let vox = state.show.sources[0]
+        try state.apply(.updateSources(updates: [SourceUpdate(id: vox.id, values: SourceValues(reverb: SourceReverb(room: hall.id)))]))
+        let renderer = try SpatialRenderer(config: state.engineConfig(base: base()))
+        hall = hall.with(.size, 80)
+        hall.useSpeakerSubset = true
+        hall.speakers = Array(state.system.speakers.prefix(4).map(\.id))
+        try state.apply(.setRoom(room: hall))
+        renderer.update(rooms: state.roomConfigs())
+        let fresh = try SpatialRenderer(config: state.engineConfig(base: base()))
+        XCTAssertEqual(renderer.allReverbs, fresh.allReverbs)
+        XCTAssertEqual(renderer.makeState().tapCount, fresh.makeState().tapCount)
     }
 
     /// Moving a source away with distance modelling on: the direct sound drops most, the reflections
