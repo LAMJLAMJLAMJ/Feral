@@ -498,6 +498,16 @@ struct feral_core {
     // of an earlier signal (so a reflection that starts later never plays stale samples).
     int reflectionDirty[FERAL_MAX_CHANNELS] = {};
     std::atomic<int> reverbAlive{0}; // chunks of this block's reverb phase that left something sounding
+    // The solo's own rooms: while any input is soloed (and a monitor is set), each room runs a second
+    // time on the soloed inputs' sends alone, so the monitor hears the solo with its own tail.
+    feral::RoomRuntime *soloRooms[FERAL_MAX_ROOMS] = {};
+    float *soloRoomInput = nullptr;  // FERAL_MAX_ROOMS blocks
+    float *soloBusScratch = nullptr; // kRoomBuses blocks, `frames` apart
+    const float *soloBusSignals[kRoomBuses] = {};
+    bool soloBusesSet = false;       // soloBusSignals hold this block's solo tails
+    // This block's solo, read once so the reverb phase and the monitor agree.
+    bool soloNow[FERAL_MAX_CHANNELS] = {};
+    bool soloAny = false;
 
     DelayLine reflectionLine(int in) { return {reflectionLines + static_cast<size_t>(in) * (lineMask + 1), lineMask}; }
 };
@@ -552,6 +562,9 @@ feral_core *feral_core_create(double sample_rate) {
     core->lineMemory = static_cast<float *>(std::calloc(static_cast<size_t>(3 * FERAL_MAX_CHANNELS) * length, sizeof(float)));
     core->inputScratch = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_MAX_FRAMES, sizeof(float)));
     for (auto &room : core->rooms) room = new feral::RoomRuntime(core->sampleRate);
+    for (auto &room : core->soloRooms) room = new feral::RoomRuntime(core->sampleRate);
+    core->soloRoomInput = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_ROOMS) * FERAL_MAX_FRAMES, sizeof(float)));
+    core->soloBusScratch = static_cast<float *>(std::calloc(static_cast<size_t>(kRoomBuses) * FERAL_MAX_FRAMES, sizeof(float)));
     core->roomInput = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_ROOMS) * FERAL_MAX_FRAMES, sizeof(float)));
     core->reflectionVoices = static_cast<ReflectionVoice *>(
         std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_MAX_REFLECTIONS, sizeof(ReflectionVoice)));
@@ -611,6 +624,9 @@ void feral_core_destroy(feral_core *core) {
     std::free(core->lineMemory);
     std::free(core->inputScratch);
     for (auto *room : core->rooms) delete room;
+    for (auto *room : core->soloRooms) delete room;
+    std::free(core->soloRoomInput);
+    std::free(core->soloBusScratch);
     std::free(core->roomInput);
     std::free(core->reflectionVoices);
     std::free(core->reflectionLines);
@@ -782,6 +798,9 @@ void feral_core_audio_detached(feral_core *core) {
     core->inputLinesUsed = core->outputLinesUsed = 0;
     // The reverb starts again empty.
     for (auto *room : core->rooms) room->stop();
+    for (auto *room : core->soloRooms) room->stop();
+    std::fill(core->soloBusSignals, core->soloBusSignals + kRoomBuses, nullptr);
+    core->soloBusesSet = false;
     for (auto &row : core->roomSendNow) std::fill(row, row + FERAL_MAX_CHANNELS, 0.0f);
     std::memset(static_cast<void *>(core->reflectionVoices), 0,
                 static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_MAX_REFLECTIONS * sizeof(ReflectionVoice));
@@ -1460,15 +1479,23 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
         const int r = chunk;
         feral::RoomRuntime &room = *core->rooms[r];
         const bool on = next && next->rooms[static_cast<size_t>(r)].on;
+        feral::RoomRuntime &solo = *core->soloRooms[r];
         if (!on) {
             room.stop();
-            for (int j = 0; j < FERAL_ROOM_LINES; ++j) core->busSignals[roomBus(r, j)] = nullptr;
+            if (solo.running) solo.stop();
+            for (int j = 0; j < FERAL_ROOM_LINES; ++j) {
+                core->busSignals[roomBus(r, j)] = nullptr;
+                core->soloBusSignals[roomBus(r, j)] = nullptr;
+            }
             std::fill(core->roomSendNow[r], core->roomSendNow[r] + FERAL_MAX_CHANNELS, 0.0f);
             return;
         }
-        // The sends, summed.
+        // The sends, summed (and the soloed inputs' sends alone, for the solo's tail).
+        const bool soloing = core->soloAny;
         float *x = core->roomInput + static_cast<size_t>(r) * FERAL_MAX_FRAMES;
+        float *xs = core->soloRoomInput + static_cast<size_t>(r) * FERAL_MAX_FRAMES;
         std::fill(x, x + frames, 0.0f);
+        if (soloing) std::fill(xs, xs + frames, 0.0f);
         float *now = core->roomSendNow[r];
         for (int in = 0; in < lines; ++in) {
             const float target = in < next->inputs ? next->roomSend[static_cast<size_t>(r) * next->inputs + in] : 0.0f;
@@ -1478,7 +1505,23 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
             if (const float *src = core->inputSources[in]) {
                 if (g0 == target) accumulate(x, src, target, frames);
                 else accumulateRamp(x, src, g0, target, frames);
+                if (soloing && core->soloNow[in]) {
+                    if (g0 == target) accumulate(xs, src, target, frames);
+                    else accumulateRamp(xs, src, g0, target, frames);
+                }
             }
+        }
+        if (soloing) {
+            float *so[FERAL_ROOM_LINES];
+            for (int j = 0; j < FERAL_ROOM_LINES; ++j) {
+                const int bus = roomBus(r, j);
+                so[j] = core->soloBusScratch + static_cast<size_t>(bus) * frames;
+                core->soloBusSignals[bus] = so[j];
+            }
+            solo.process(next->rooms[static_cast<size_t>(r)], xs, so, frames);
+        } else if (solo.running) {
+            solo.stop();
+            for (int j = 0; j < FERAL_ROOM_LINES; ++j) core->soloBusSignals[roomBus(r, j)] = nullptr;
         }
         for (int in = lines; in < FERAL_MAX_CHANNELS; ++in) now[in] = 0;
         float *out[FERAL_ROOM_LINES];
@@ -1649,7 +1692,7 @@ void renderMonitor(feral_core *core, float *const *outputs, int rendered, int fr
     for (int in = 0; in < lines; ++in) {
         if (core->pflLeft[in].load(std::memory_order_relaxed) != 0 || core->pflRight[in].load(std::memory_order_relaxed) != 0)
             pfl = true;
-        if (core->solo[in].load(std::memory_order_relaxed)) solo = true;
+        if (core->soloNow[in]) solo = true;
     }
     if (pfl) {
         // Straight from the inputs (after their processing), no binaural render and no latency.
@@ -1685,8 +1728,20 @@ void renderMonitor(feral_core *core, float *const *outputs, int rendered, int fr
             const int count = out < core->voiceOutputs ? core->voiceCount[out] : 0;
             for (int i = 0; i < count; ++i) {
                 const Voice &v = vs[i];
-                if (v.kind == kTapBus || v.input >= lines || !core->solo[v.input].load(std::memory_order_relaxed) || v.gain == 0.0f)
+                if (v.gain == 0.0f) continue;
+                if (v.kind == kTapBus) {
+                    // The reverb: a room's line from the solo's own tail, or a soloed input's reflection.
+                    const float *x = nullptr;
+                    if (v.input < kRoomBuses) {
+                        if (core->soloBusesSet) x = core->soloBusSignals[v.input];
+                    } else if (v.input < core->busesSet) {
+                        const int in = (v.input - kRoomBuses) / FERAL_MAX_REFLECTIONS;
+                        if (in < lines && core->soloNow[in]) x = core->busSignals[v.input];
+                    }
+                    if (x) accumulate(y, x, v.gain, frames);
                     continue;
+                }
+                if (v.input >= lines || !core->soloNow[v.input]) continue;
                 if (v.kind == FERAL_TAP_GAIN) {
                     if (const float *x = core->inputSources[v.input]) accumulate(y, x, v.gain, frames);
                 } else {
@@ -1764,6 +1819,14 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
     const int rendered = std::min(num_outputs, FERAL_MAX_CHANNELS);
     WorkerPool *pool = core->pool;
 
+    // This block's solo (only heard on the monitor), read once.
+    core->soloAny = false;
+    for (int in = 0; in < lines; ++in) {
+        core->soloNow[in] = core->solo[in].load(std::memory_order_relaxed) != 0;
+        core->soloAny = core->soloAny || core->soloNow[in];
+    }
+    core->soloAny = core->soloAny && core->monitorLatest.load(std::memory_order_acquire) != nullptr;
+
     // The reverb: rooms and reflections into their buses, before the outputs that play them. Shared
     // with the workers like the outputs are (rooms first, then runs of inputs).
     if ((next && next->reverb) || core->reverbRunning) {
@@ -1783,10 +1846,12 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
             for (int c = 0; c < chunks; ++c) reverbChunk(core, reverb, c);
         }
         core->reverbRunning = core->reverbAlive.load(std::memory_order_relaxed) > 0;
+        core->soloBusesSet = core->soloAny;
         for (int in = lines; in < FERAL_MAX_CHANNELS && in < core->reflectionLinesUsed; ++in) core->reflectionDirty[in] = 0;
         core->reflectionLinesUsed = std::max(core->reflectionLinesUsed, lines);
     } else {
         core->busesSet = 0;
+        core->soloBusesSet = false;
     }
 
     const RenderJob job{kPhaseOutputs, outputs, frames, block, lines, next, &motion, rendered};

@@ -357,6 +357,8 @@ public enum SnapshotField: String, Codable, CaseIterable, Equatable {
     case distance
     /// The room, the send to it and the early reflections.
     case reverb
+    /// Every room's sound (decay, size, levels, walls, mute), not per source: see Snapshot.rooms.
+    case rooms
 
     /// The fields a set of stored values holds.
     public static func present(in v: SourceValues) -> Set<SnapshotField> {
@@ -389,6 +391,7 @@ public enum SnapshotField: String, Codable, CaseIterable, Equatable {
         case .compressor: v.compressor = on ? all.compressor : nil
         case .distance: v.distance = on ? all.distance : nil
         case .reverb: v.reverb = on ? all.reverb : nil
+        case .rooms: break
         }
     }
 }
@@ -403,14 +406,16 @@ public struct Snapshot: Codable, Equatable, Identifiable {
     public var fadeSeconds: Double
     public var curve: FadeCurve
     public var sources: [SourceUpdate]
+    /// The rooms' sound, when it stores rooms (empty: a recall leaves the rooms as they are).
+    public var rooms: [RoomValues]
 
     public init(id: UUID = UUID(), number: Int, name: String, fadeSeconds: Double = 0, curve: FadeCurve = .linear,
-                sources: [SourceUpdate] = []) {
+                sources: [SourceUpdate] = [], rooms: [RoomValues] = []) {
         self.id = id; self.number = number; self.name = name; self.fadeSeconds = fadeSeconds
-        self.curve = curve; self.sources = sources
+        self.curve = curve; self.sources = sources; self.rooms = rooms
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, fadeSeconds, curve, sources }
+    enum CodingKeys: String, CodingKey { case id, number, name, fadeSeconds, curve, sources, rooms }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -420,6 +425,7 @@ public struct Snapshot: Codable, Equatable, Identifiable {
         fadeSeconds = try c.decodeIfPresent(Double.self, forKey: .fadeSeconds) ?? 0
         curve = try c.decodeIfPresent(FadeCurve.self, forKey: .curve) ?? .linear
         sources = try c.decodeIfPresent([SourceUpdate].self, forKey: .sources) ?? []
+        rooms = try c.decodeIfPresent([RoomValues].self, forKey: .rooms) ?? []
     }
 
     /// "3 Act 1 open".

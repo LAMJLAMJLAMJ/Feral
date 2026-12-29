@@ -484,7 +484,7 @@ final class ShowTests: XCTestCase {
         XCTAssertEqual(v.trimDB, 3)
         XCTAssertEqual(v.invert, true)
         XCTAssertEqual(v.delayMS, 12)
-        XCTAssertEqual(state.fields(of: snap), Set(SnapshotField.allCases))
+        XCTAssertEqual(state.fields(of: snap), Set(SnapshotField.allCases).subtracting([.rooms]), "every field (this show has no rooms)")
 
         // Turning a field off drops it; turning it on stores it from the source as it is now.
         snap = state.snapshot(snap, storing: .eq, false)

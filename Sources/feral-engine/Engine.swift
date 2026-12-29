@@ -223,6 +223,17 @@ final class Engine {
                 }
                 try core.publish(spatial.makeState())
             }
+        case .rooms:
+            scene = next
+            if let spatial {
+                let rooms = scene.roomConfigs()
+                if rooms.count == spatial.config.rooms.count {
+                    spatial.update(rooms: rooms)
+                    try core.publish(spatial.makeState())
+                } else {
+                    try publishLayout(fadeFrames: 0, quiet: true)
+                }
+            }
         case .layout(let crossfade):
             // Check the new layout renders before keeping it.
             let previous = scene
@@ -404,9 +415,12 @@ final class Engine {
         let fade = SnapshotFade(snapshot: snapshot.withoutPositions(of: live), state: scene, seconds: seconds,
                                 curve: curve)
         // The new fade takes over its sources from any fade still running.
-        let taken = Set(fade.sources)
-        for i in fades.indices { fades[i].fade.remove(taken) }
-        fades.removeAll { $0.fade.parts.isEmpty && $0.followCue == nil }
+        let taken = Set(fade.sources), takenRooms = Set(fade.rooms)
+        for i in fades.indices {
+            fades[i].fade.remove(taken)
+            fades[i].fade.removeRooms(takenRooms)
+        }
+        fades.removeAll { $0.fade.isEmpty && $0.followCue == nil }
         fades.append(RunningFade(fade: fade, started: Date(), followCue: followCue))
         stepFades()
         if !fades.isEmpty && fadeTimer == nil {
@@ -423,15 +437,20 @@ final class Engine {
     private func stepFades() {
         let now = Date()
         var updates: [SourceUpdate] = []
+        var roomUpdates: [RoomValues] = []
         var finished: [RunningFade] = []
         for f in fades {
             let elapsed = now.timeIntervalSince(f.started)
             updates += f.fade.updates(at: elapsed)
+            roomUpdates += f.fade.roomUpdates(at: elapsed)
             if f.fade.isFinished(at: elapsed) { finished.append(f) }
         }
         fades.removeAll { f in f.fade.isFinished(at: now.timeIntervalSince(f.started)) }
         if !updates.isEmpty {
             do { try apply(.updateSources(updates: updates), origin: "fade") } catch { log("fade: \(error)") }
+        }
+        if !roomUpdates.isEmpty {
+            do { try apply(.updateRooms(updates: roomUpdates), origin: "fade") } catch { log("fade: \(error)") }
         }
         if fades.isEmpty {
             fadeTimer?.cancel()
@@ -521,7 +540,7 @@ final class Engine {
                 clientNames[client] = name
                 log("control: \(name) connected")
             case .apply(let command):
-                takeOver(command.touchedSources)
+                takeOver(command.touchedSources, rooms: command.touchedRooms)
                 try apply(command, origin: origin)
                 // A move from the app or feral-cli hands the source back to cues: the newest owner wins.
                 if case .updateSources(let updates) = command {
@@ -715,10 +734,13 @@ final class Engine {
     }
 
     /// Stops any fade on sources something is setting directly.
-    private func takeOver(_ sources: [UUID]) {
-        guard !sources.isEmpty else { return }
-        let touched = Set(sources)
-        for i in fades.indices { fades[i].fade.remove(touched) }
+    private func takeOver(_ sources: [UUID], rooms: [UUID] = []) {
+        let touched = Set(sources), touchedRooms = Set(rooms)
+        guard !touched.isEmpty || !touchedRooms.isEmpty else { return }
+        for i in fades.indices {
+            fades[i].fade.remove(touched)
+            fades[i].fade.removeRooms(touchedRooms)
+        }
     }
 
     /// Hands sources' positions back to cues.
@@ -895,7 +917,7 @@ final class Engine {
                 case .save:
                     try save()
                 case .apply(let command):
-                    takeOver(command.touchedSources)
+                    takeOver(command.touchedSources, rooms: command.touchedRooms)
                     try apply(command, origin: origin)
                     log("\(origin): \(describe(command))")
                 case .update(let updates, let owner):
@@ -992,6 +1014,7 @@ final class Engine {
         case .removeMotionTrack: return "removed a motion track"
         case .setMotionTransport(let tempo, _, let triggers):
             return String(format: "set the motion tempo to %.1f BPM, clock %@, %d timecode trigger(s)", tempo.bpm, tempo.sync.label, triggers.count)
+        case .updateRooms(let u): return "changed \(u.count) room(s)"
         }
     }
 
