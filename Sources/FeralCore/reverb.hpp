@@ -81,7 +81,14 @@ public:
         float *pre = memory + static_cast<size_t>(N) * lineSize;
         for (int n = 0; n < frames; ++n) pre[(preWrite + static_cast<uint32_t>(n)) & preMask] = x ? x[n] : 0.0f;
         const double target = std::clamp<double>(p.predelay, 0, FERAL_ROOM_MAX_PREDELAY * fs);
-        if (fadeLeft == 0 && std::fabs(target - predelay) >= 1) {
+        if (target - predelay >= 1) {
+            // Later: jump there at once, the input rising back from silence over 2 ms. A crossfade
+            // would keep playing the shorter pre-delay for a while, and the tail would come early.
+            predelay = fromPredelay = target;
+            fadeLeft = 0;
+            riseLeft = riseLength = std::max(1, static_cast<int>(0.002 * fs));
+        } else if (fadeLeft == 0 && predelay - target >= 1) {
+            // Earlier: crossfade (the longer read, fading out, is never early).
             fromPredelay = predelay;
             predelay = target;
             fadeLeft = fadeLength = std::max(1, static_cast<int>(0.03 * fs));
@@ -101,6 +108,10 @@ public:
                 const float old = pre[(at - static_cast<uint32_t>(fromPredelay)) & preMask];
                 in = in * (1 - w) + old * w;
                 --fadeLeft;
+            }
+            if (riseLeft > 0) {
+                in *= 1 - static_cast<float>(riseLeft) / static_cast<float>(riseLength);
+                --riseLeft;
             }
             // Diffused by the all-passes.
             for (int i = 0; i < kDiffusers; ++i) {
@@ -189,6 +200,7 @@ private:
     float c1 = 0, c2 = 0;
     double predelay = 0, fromPredelay = 0;
     int fadeLeft = 0, fadeLength = 1;
+    int riseLeft = 0, riseLength = 1;
     // The parameters the targets were last worked out from.
     float lastLine = -1, lastDecay[3] = {-1, -1, -1}, lastCross[2] = {-1, -1};
 
@@ -236,6 +248,7 @@ private:
         depthNow = depthFor(p.modulation);
         predelay = std::clamp<double>(p.predelay, 0, FERAL_ROOM_MAX_PREDELAY * fs);
         fadeLeft = 0;
+        riseLeft = 0;
         running = true;
     }
 

@@ -245,8 +245,8 @@ public struct RoomConfig: Equatable {
 }
 
 /// A source's reverb as the renderer takes it: the room by its index in EngineConfig.rooms, the
-/// send's gain (with the source's level and its groups', but no distance modelling: a farther source
-/// keeps its reverb, which is what makes it sound farther) and its reflections' level.
+/// send's gain (with the source's level and its groups', and half the distance modelling's drop: a
+/// farther source sounds wetter) and its reflections' level (with all of the drop).
 public struct SourceReverbConfig: Equatable {
     public var room: Int
     public var sendDB: Double
