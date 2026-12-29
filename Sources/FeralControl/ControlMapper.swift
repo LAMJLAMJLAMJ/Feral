@@ -23,6 +23,15 @@ import Foundation
 //                                           /predelay MS, /mute 0|1, /absorption 0-1,
 //                                           /lowdecay X, /highdecay X (multiples of the mid decay),
 //                                           /size W D H (metres), /preset NAME
+//   /feral/motion/play, /pause, /resume, /stop   the motion clock (play, pause), every paused clip
+//                                           (resume), every clip (stop)
+//   /feral/motion/scene/{row}/play ["now"]  also /resume, /pause, /stop: a scene (row, by number or name)
+//   /feral/motion/clip/{track}/{row}/play   also /resume, /pause, /stop ("now" skips start on beat or bar)
+//   /feral/motion/track/{track}/stop        also /pause, /resume: the track's playing clip
+//   /feral/motion/bpm BPM, /speed X         the tempo, and the speed of every clip
+//   /feral/motion/clip/{track}/{row}/speed X   also /length X, /centre X Y Z, /size W D [H],
+//                                           /rotation DEG, /tilt DEG, /offset 0-1, /spacing 0-1,
+//                                           /glide SECONDS
 //   /feral/subscribe [PORT] ["adm"]         send me every change (to PORT, else to where this came from)
 //   /feral/unsubscribe [PORT]
 //   /feral/ping                             answers /feral/pong
@@ -52,6 +61,8 @@ public enum ControlAction: Equatable {
     case unsubscribe(port: Int?)
     /// Answers the sender.
     case reply(OSCMessage)
+    /// Plays, stops, pauses or resumes motion.
+    case motion(MotionAction)
 }
 
 public struct ControlMapper {
@@ -106,6 +117,62 @@ public struct ControlMapper {
             return try source(p, m)
         case ("room", 3):
             return try room(p, m)
+        case ("motion", 2...):
+            return try motion(p, m)
+        default:
+            throw OSCError("no Feral command \(m.address)")
+        }
+    }
+
+    // MARK: Motion
+
+    private func motion(_ p: [String], _ m: OSCMessage) throws -> [ControlAction] {
+        let a = m.arguments
+        let now = a.contains { $0.text?.lowercased() == "now" }
+        func verb(_ s: String) throws -> MotionAction.Verb {
+            guard let v = MotionAction.Verb(rawValue: s.lowercased()) else { throw OSCError("\(m.address): \(s) is not play, resume, pause or stop") }
+            return v
+        }
+        var motion = state.show.motion
+        switch (p[1], p.count) {
+        case (_, 2) where MotionAction.Verb(rawValue: p[1]) != nil:
+            return [.motion(MotionAction(try verb(p[1]), now: now))]
+        case ("bpm", 2), ("speed", 2):
+            try count(a, 1, m)
+            if p[1] == "bpm" { motion.tempo.bpm = try num(a[0], m) } else { motion.tempo.speed = try num(a[0], m) }
+            try motion.tempo.check()
+            return [.apply(.setMotionTransport(tempo: motion.tempo, scenes: motion.scenes, timecodeTriggers: motion.timecodeTriggers))]
+        case ("scene", 4):
+            return [.motion(MotionAction(try verb(p[3]), row: p[2], now: now))]
+        case ("track", 4):
+            return [.motion(MotionAction(try verb(p[3]), track: p[2], now: now))]
+        case ("clip", 5) where MotionAction.Verb(rawValue: p[4]) != nil:
+            return [.motion(MotionAction(try verb(p[4]), track: p[2], row: p[3], now: now))]
+        case ("clip", 5):
+            guard var track = motion.track(matching: p[2]) else { throw OSCError("\(m.address): no motion track \(p[2])") }
+            guard let row = motion.row(matching: p[3]), let k = track.clips.firstIndex(where: { $0.row == row }) else {
+                throw OSCError("\(m.address): track \(track.label) has no clip on row \(p[3])")
+            }
+            var c = track.clips[k]
+            switch p[4] {
+            case "speed": try count(a, 1, m); c.speed = try num(a[0], m)
+            case "length": try count(a, 1, m); c.length = try num(a[0], m)
+            case "centre", "center", "xyz":
+                try count(a, 3, m); c.centre = Position(try num(a[0], m), try num(a[1], m), try num(a[2], m))
+            case "size":
+                guard a.count == 2 || a.count == 3 else { throw OSCError("\(m.address) takes a width, a depth and a height (optional)") }
+                c.sizeX = try num(a[0], m); c.sizeY = try num(a[1], m)
+                if a.count == 3 { c.sizeZ = try num(a[2], m) }
+            case "rotation": try count(a, 1, m); c.rotation = try num(a[0], m)
+            case "tilt": try count(a, 1, m); c.tilt = try num(a[0], m)
+            case "offset": try count(a, 1, m); c.offset = try num(a[0], m)
+            case "spacing": try count(a, 1, m); c.spacing = try num(a[0], m)
+            case "glide": try count(a, 1, m); c.glideSeconds = try num(a[0], m)
+            default: throw OSCError("no motion clip setting \(p[4])")
+            }
+            try c.check("\(m.address)")
+            track.clips[k] = c
+            return [.apply(.setMotionTrack(track: track))]
         default:
             throw OSCError("no Feral command \(m.address)")
         }
@@ -356,6 +423,7 @@ public struct ControlMapper {
             case .go(let cue): return .go(cue: cue)
             case .recall(let s, let f): return .recall(snapshot: s, fadeSeconds: f)
             case .stop: return .stopFades
+            case .motion(let a): return .motion(a)
             }
         }
     }

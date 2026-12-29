@@ -280,6 +280,12 @@ The engine reads OSC on UDP port 9200 (`oscPort`) and MIDI from every MIDI sourc
 | `/feral/room/{r}/decay`, `/level`, `/early`, `/predelay`, `/mute` | s, dB, dB, ms, 0 or 1 | A room (by number or name): mid decay, tail level, reflections level, pre-delay, mute |
 | `/feral/room/{r}/lowdecay`, `/highdecay`, `/absorption`, `/size`, `/preset` | multiple, multiple, 0 to 1, W D H metres, name | Low and high decay as multiples of the mid one, the walls, the box, a preset |
 | `/feral/room/{r}/size`, `/reverberance`, `/heaviness`, `/liveness`, `/presence`, `/envelopment` | 0 to 100 | How it sounds (one value for `/size`; three are the box in metres) |
+| `/feral/motion/scene/{row}/play`, `/resume`, `/pause`, `/stop` | ["now"] | A motion scene (row, by number or name); "now" skips a clip's start on the beat or bar |
+| `/feral/motion/clip/{track}/{row}/play`, `/resume`, `/pause`, `/stop` | ["now"] | One clip |
+| `/feral/motion/track/{track}/stop`, `/pause`, `/resume` | | The clip a track plays |
+| `/feral/motion/play`, `/pause`, `/resume`, `/stop` | | The motion clock (play, pause), every paused clip (resume), every clip (stop) |
+| `/feral/motion/bpm`, `/speed` | BPM; multiple | The tempo, and every clip's speed |
+| `/feral/motion/clip/{track}/{row}/speed`, `/length`, `/centre`, `/size`, `/rotation`, `/tilt`, `/offset`, `/spacing`, `/glide` | numbers | A clip's settings while it plays (`/centre` x y z, `/size` width depth [height], metres) |
 | `/feral/subscribe` | [port] ["adm"] | Send me every change, to this port (else the port the message came from), in ADM-OSC if asked |
 | `/feral/unsubscribe` | [port] | |
 | `/feral/ping` | anything | Answers `/feral/pong` with the same arguments |
@@ -356,6 +362,47 @@ cd Feral && git pull
 The app shows who owns each source's position in its inspector, and the cue inspector has the **Take sources back from QLab or tracking** switch.
 
 6. In the app, Window > Control monitor (⌥⌘M) shows all of the above as it arrives, and sends test OSC and MIDI of its own. In Terminal the same log is `swift run -c release feral-cli monitor`, and `swift run -c release feral-cli meters` prints every input's and output's level.
+
+## Motion: clips that move sources
+
+**Window > Motion** (⌥⌘T, or Motion in the toolbar) moves sources along paths, like a clip launcher. Each **track** (a column) moves a source, a few sources or a source group; each **scene** (a row) holds one clip per track, and its ▶ plays them all together. A clip is a shape (**circle**, **line**, **figure of eight**, **spiral**, **random wander**, a **drawn path**, or **follow** another source, later by a delay and mirrored if you like) with a centre, width, depth, rise (height), rotation and tilt, a length in seconds, beats or bars, a speed, a start point, a direction (forward, backward, there and back), round and round or once or a number of passes, and what happens next (stop, the next row's clip, the first, one at random, a given row). It glides onto its path from wherever its sources are, starts at once or on the next beat or bar, and with several sources spreads them along the path or keeps their shape. The plan under the grid draws every playing clip's path; the selected clip has handles to move (dot), size (square) and turn (ring) it, and a drawn path is drawn there with the mouse.
+
+The **engine** plays the clips, 50 times a second, so moves go on if the app quits. A playing clip owns its sources' positions (they show "motion" as their owner): snapshots and cues leave those positions alone, QLab or a drag in the app takes a source back (the clip lets go of it), and a cue with **Take sources back** stops the clips on its sources. A stopped clip hands its sources back to cues where they are.
+
+**Tempo and timecode.** On top: Play and Pause for the motion clock, Stop for every clip, the BPM, beats in a bar and a speed for every clip, and what the clock follows: **Internal**, **MIDI timecode** (from any MIDI input the engine reads, including the Feral destination) or **LTC** on one of Feral's inputs. On timecode the clips follow the timecode: they hold when it stops and jump with it when it jumps, so a clip is in the same place at the same timecode every night. **Timecode triggers** (the inspector with nothing selected) play or stop a scene, GO a cue or stop every clip when the clock passes a time going forwards.
+
+**Cues and consoles.** A cue's inspector has a Motion section: scenes it plays, stops, pauses or resumes as it runs (after its snapshot starts). The trigger map's action can be motion too, so a console snapshot can play a scene: `feral-cli trigger add program any motion play scene {value}`.
+
+### Trying motion from Terminal
+
+With the engine running and two sources in the show:
+
+```sh
+swift run -c release feral-cli motion add circle 1 seconds=8 size=8,8      # track 1, row 1: source 1 round a circle
+swift run -c release feral-cli motion add line 2 track=2 row=1 size=10 start=bar   # track 2: source 2 to and fro, on the bar
+swift run -c release feral-cli motion scene 1 Intro
+swift run -c release feral-cli motion play scene 1      # both play (track 2 on the next bar)
+swift run -c release feral-cli motion                   # what plays, the clock, the tempo
+swift run -c release feral-cli motion bpm 90
+swift run -c release feral-cli motion stop              # every clip stops; the sources stay where they are
+```
+
+MIDI timecode, as a show controller would send it:
+
+```sh
+swift run -c release feral-cli motion sync mtc
+swift run -c release feral-cli motion at 01:00:05:00 play scene 1
+swift run -c release feral-cli midi mtc 01:00:00:00 --seconds 20       # scene 1 starts 5 s in; Ctrl-C stops the timecode
+```
+
+LTC: write a test file, play it into a Feral input (in Max, `sfplay~` into a BlackHole channel Feral reads), and point the clock at that input:
+
+```sh
+swift run -c release feral-cli ltc-wav ~/Desktop/ltc.wav --start 01:00:00:00 --seconds 60
+swift run -c release feral-cli motion sync ltc 8         # LTC on Feral input 8
+```
+
+Back to the internal clock with `feral-cli motion sync internal`.
 
 ## Checking the renderers offline: feral-cli
 

@@ -56,6 +56,8 @@ public enum Request: Codable, Equatable {
     /// the sources in `pfl` straight to the monitor's two outputs in stereo; neither is the whole
     /// mix. Replaces the last listen from any client.
     case listen(solo: [UUID], pfl: [UUID])
+    /// Plays, stops, pauses or resumes motion clips and scenes, or the motion clock.
+    case motion(action: MotionAction)
 }
 
 /// One input's spectrum before and after its EQ and compressor: dB per point, the points spaced
@@ -304,6 +306,9 @@ public enum Event: Codable, Equatable {
     case patch(patch: PatchInfo)
     /// The spectrum a client asked for (`analyse`).
     case spectrum(frame: SpectrumFrame)
+    /// The motion clock and the clips playing: 10 times a second while anything plays or timecode
+    /// runs, and whenever a clip starts or stops.
+    case motion(status: MotionStatus)
 }
 
 /// Newline-framed JSON.
@@ -344,6 +349,7 @@ public enum Wire {
 public struct MirroredShow {
     public var state: ShowState?
     public var status: EngineStatus?
+    public var motion: MotionStatus?
     public var seq = 0
 
     public init() {}
@@ -365,6 +371,8 @@ public struct MirroredShow {
             seq = n
         case .status(let s):
             status = s
+        case .motion(let m):
+            motion = m
         case .error, .meters, .activity, .devices, .patch, .spectrum:
             break
         }

@@ -279,6 +279,19 @@ void feral_core_set_analysis_input(feral_core *core, int input);
 /// reader at a time.
 uint64_t feral_core_read_analysis(feral_core *core, float *pre, float *post, int frames);
 
+/// Samples the timecode tap keeps (a power of two): over a third of a second at 48 kHz.
+#define FERAL_TIMECODE_FRAMES 16384
+
+/// Picks the input (from 0) whose raw samples the timecode tap keeps, for reading LTC; -1 turns it
+/// off. Any thread.
+void feral_core_set_timecode_input(feral_core *core, int input);
+
+/// Copies the timecode tap's samples after `*position` (the count of samples taken so far that the
+/// reader has already read) into `out`, up to `frames`, and moves `*position` on. When the reader
+/// fell more than FERAL_TIMECODE_FRAMES behind, it skips to the oldest kept sample. Returns how many
+/// it copied. One reader at a time.
+int feral_core_read_timecode(feral_core *core, float *out, int frames, uint64_t *position);
+
 /// The same per multiband band: reduction_db holds FERAL_COMP_BANDS values per input, input by
 /// input (0 for an input that is not multiband).
 void feral_core_read_band_reduction(feral_core *core, float *reduction_db, int inputs);

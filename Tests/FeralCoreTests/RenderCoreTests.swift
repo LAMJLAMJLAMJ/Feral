@@ -116,6 +116,32 @@ final class RenderCoreTests: XCTestCase {
         core.setAnalysisInput(nil)
     }
 
+    func testTimecodeTapCarriesLTCThrough() throws {
+        let core = RenderCore(sampleRate: 48_000)
+        try core.publish(RenderState(inputs: 2, outputs: 1))
+        core.setTimecodeInput(1)
+        let ltc = LTCDecoder.encode(start: Timecode(1, 0, 0, 0, fps: 25), frames: 10, sampleRate: 48_000)
+        var position: UInt64 = 0
+        var heard: [Float] = []
+        var k = 0
+        while k + frames <= ltc.count {
+            let chunk = Array(ltc[k..<(k + frames)])
+            render(core.pointer, TestBuffers(channels: 2, frames: frames) { c, n in c == 1 ? chunk[n] : 0 }, TestBuffers(channels: 1, frames: frames))
+            heard += core.readTimecode(after: &position)
+            k += frames
+        }
+        XCTAssertEqual(heard, Array(ltc[0..<k]))
+        var d = LTCDecoder(sampleRate: 48_000)
+        XCTAssertEqual(d.feed(heard).first?.timecode.description, "01:00:00:01")
+        // A reader that falls far behind skips to the oldest kept sample.
+        var behind: UInt64 = 0
+        for _ in 0..<(Int(FERAL_TIMECODE_FRAMES) / frames + 4) {
+            render(core.pointer, TestBuffers(channels: 2, frames: frames) { _, _ in 0.1 }, TestBuffers(channels: 1, frames: frames))
+        }
+        XCTAssertEqual(core.readTimecode(after: &behind).count, Int(FERAL_TIMECODE_FRAMES))
+        core.setTimecodeInput(nil)
+    }
+
     func testSpectrumReadsASineAtItsLevel() {
         let samples = (0..<Spectrum.fftSize).map { Float(0.5 * sin(2 * Double.pi * 1000 * Double($0) / 48_000)) }
         let s = Spectrum.analyse(samples, sampleRate: 48_000)

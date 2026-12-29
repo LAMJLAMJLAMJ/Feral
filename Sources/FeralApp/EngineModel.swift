@@ -24,6 +24,8 @@ final class EngineModel: ObservableObject {
     private var spectrumWanted: [Int] = []
     /// The OSC and MIDI the engine hears, and test messages the app sends.
     let monitor = ControlMonitor()
+    /// The motion clock and the playing clips (the Motion window).
+    let motionStore = MotionStore()
     /// The engine's launchd agent on this Mac: start, stop, start at login.
     let service = EngineService()
     /// The audio devices on the engine's Mac, and engine.json's `device`.
@@ -92,6 +94,8 @@ final class EngineModel: ObservableObject {
             if patch != p { patch = p; meters.patch = p }
         case .spectrum(let frame):
             spectrum.update(frame)
+        case .motion(let m):
+            motionStore.update(m)
         }
     }
 

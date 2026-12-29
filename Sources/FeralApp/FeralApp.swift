@@ -21,6 +21,7 @@ struct FeralApp: App {
                 OpenMonitorButton()
                 OpenMixerButton()
                 OpenSendsButton()
+                OpenMotionButton()
             }
             CommandMenu("Engine") {
                 EngineMenu(service: model.service)
@@ -41,6 +42,10 @@ struct FeralApp: App {
             SendsView(model: model)
         }
         .defaultSize(width: 760, height: 520)
+        Window("Motion", id: "motion") {
+            MotionWindow(model: model)
+        }
+        .defaultSize(width: 1200, height: 780)
         Window("Patch", id: "patch") {
             PatchView(model: model, meters: model.meters)
         }
@@ -150,6 +155,8 @@ struct ContentView: View {
                 HeadphonesButton(model: model)
                 Button { openWindow(id: "sends") } label: { Label("Sends", systemImage: "tablecells") }
                     .help("Every source's sends to every speaker group, as one grid (⌥⌘S)")
+                Button { openWindow(id: "motion") } label: { Label("Motion", systemImage: "point.forward.to.point.capsulepath") }
+                    .help("Clips that move sources along paths, with tempo and timecode (⌥⌘T)")
                 Button { openWindow(id: "monitor") } label: {
                     Label("Control monitor", systemImage: "antenna.radiowaves.left.and.right")
                 }

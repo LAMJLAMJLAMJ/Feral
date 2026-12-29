@@ -12,6 +12,10 @@ public enum MIDIMessage: Equatable {
     /// Program 1 to 128, as consoles number them.
     case programChange(channel: Int, program: Int)
     case showControl(MSCMessage)
+    /// A MIDI timecode quarter frame (its data byte: piece and nibble).
+    case timecodeQuarterFrame(Int)
+    /// A MIDI timecode full frame (a locate).
+    case timecodeFullFrame(Timecode)
 }
 
 /// A MIDI Show Control message.
@@ -75,6 +79,7 @@ public struct MIDIParser {
     private var status: UInt8 = 0
     private var data: [UInt8] = []
     private var sysex: [UInt8]?
+    private var quarterFrame = false
 
     public init() {}
 
@@ -91,6 +96,7 @@ public struct MIDIParser {
                 if var s = sysex {
                     s.append(b)
                     if let m = MSCMessage.parse(s) { out.append(.showControl(m)) }
+                    if let t = MIDIParser.fullFrame(s) { out.append(.timecodeFullFrame(t)) }
                 }
                 sysex = nil
                 continue
@@ -106,7 +112,13 @@ public struct MIDIParser {
             if b >= 0x80 {
                 // System common (F1 to F6) cancels running status; channel messages set it.
                 status = b < 0xF0 ? b : 0
+                quarterFrame = b == 0xF1
                 data = []
+                continue
+            }
+            if quarterFrame {
+                quarterFrame = false
+                out.append(.timecodeQuarterFrame(Int(b)))
                 continue
             }
             guard status != 0 else { continue } // data with no status to go with
@@ -127,6 +139,23 @@ public struct MIDIParser {
     }
 }
 
+extension MIDIParser {
+    /// A MIDI timecode full frame: F0 7F <device> 01 01 hr mn sc fr F7, the rate in hr's bits 5 and 6.
+    static func fullFrame(_ s: [UInt8]) -> Timecode? {
+        guard s.count == 10, s[0] == 0xF0, s[1] == 0x7F, s[3] == 0x01, s[4] == 0x01 else { return nil }
+        let rate = MTCAssembler.fps(rate: Int(s[5] >> 5) & 3)
+        let h = Int(s[5] & 0x1F), m = Int(s[6]), sec = Int(s[7]), f = Int(s[8])
+        guard h < 24, m < 60, sec < 60, Double(f) < rate.fps.rounded() else { return nil }
+        return Timecode(h, m, sec, f, fps: rate.fps, dropFrame: rate.drop)
+    }
+
+    /// The bytes of a full frame for `t`.
+    public static func fullFrameBytes(_ t: Timecode) -> [UInt8] {
+        let rate: UInt8 = t.dropFrame ? 2 : (t.nominal == 24 ? 0 : t.nominal == 25 ? 1 : 3)
+        return [0xF0, 0x7F, 0x7F, 0x01, 0x01, (rate << 5) | UInt8(t.hours), UInt8(t.minutes), UInt8(t.seconds), UInt8(t.frames), 0xF7]
+    }
+}
+
 extension MIDIMessage: CustomStringConvertible {
     public var description: String {
         switch self {
@@ -134,6 +163,8 @@ extension MIDIMessage: CustomStringConvertible {
         case .controlChange(let c, let cc, let v): return "CC \(cc) = \(v) on channel \(c)"
         case .programChange(let c, let p): return "program change \(p) on channel \(c)"
         case .showControl(let m): return "MSC \(m.command.rawValue)" + (m.cue.map { " cue \($0)" } ?? "") + " (device \(m.deviceID))"
+        case .timecodeQuarterFrame(let b): return "MTC quarter frame \(b >> 4)"
+        case .timecodeFullFrame(let t): return "MTC full frame \(t)"
         }
     }
 
@@ -146,6 +177,8 @@ extension MIDIMessage: CustomStringConvertible {
         case .controlChange(let c, let cc, let v): return [st(0xB0, c), d(cc), d(v)]
         case .programChange(let c, let p): return [st(0xC0, c), d(p - 1)]
         case .showControl(let m): return m.bytes
+        case .timecodeQuarterFrame(let b): return [0xF1, UInt8(clamping: max(0, min(b, 127)))]
+        case .timecodeFullFrame(let t): return MIDIParser.fullFrameBytes(t)
         }
     }
 }

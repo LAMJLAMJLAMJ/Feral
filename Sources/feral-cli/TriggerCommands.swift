@@ -11,6 +11,7 @@ import Foundation
 //   feral-cli trigger add cc 20 127 stop
 //   feral-cli trigger add osc /digico/snapshot any go {value}
 //   feral-cli trigger add msc go any go {value}
+//   feral-cli trigger add program any motion play scene {value}   console snapshots start motion scenes
 //   feral-cli trigger remove 2
 //   feral-cli admbox                                 the box ADM-OSC's -1 to 1 spans
 //   feral-cli admbox -10 -2 0 10 20 10              set it: min x y z, max x y z (metres)
@@ -55,7 +56,10 @@ func parseTrigger(_ words: [String]) -> Trigger {
     case "go": action = .go(cue: w.isEmpty ? nil : w.removeFirst())
     case "recall": action = .recall(snapshot: next("the snapshot"), fadeSeconds: fade)
     case "stop": action = .stop
-    case let other: fail("trigger add: \(other)? The action is go [CUE], recall SNAPSHOT or stop")
+    case "motion":
+        action = .motion(action: parseMotionAction(w))
+        w = []
+    case let other: fail("trigger add: \(other)? The action is go [CUE], recall SNAPSHOT, stop or motion play scene N")
     }
     guard w.isEmpty else { fail("trigger add: \(w.joined(separator: " ")) is left over") }
     return Trigger(name: cueName, on: input, action: action)
