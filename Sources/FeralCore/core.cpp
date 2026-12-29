@@ -1506,6 +1506,15 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
                     core->busSignals[bus] = nullptr;
                     continue;
                 }
+                // A reflection that has to come later (its source moved away from the listener or
+                // behind the speakers, or its room came back) jumps there and rises back from
+                // silence over 2 ms: gliding or crossfading would keep playing the shorter delay for a
+                // while, early. Getting earlier glides as usual.
+                if (v.delay.target - v.delay.current > 0.001 * core->sampleRate) {
+                    v.delay.reset(v.delay.target);
+                    v.gain = 0;
+                    v.fadeLeft = std::max(v.fadeLeft, static_cast<int>(0.002 * core->sampleRate));
+                }
                 const float g0 = v.gain;
                 if (v.fadeLeft > frames) {
                     v.gain += (v.target - v.gain) * static_cast<float>(frames) / static_cast<float>(v.fadeLeft);
@@ -1514,12 +1523,7 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
                     v.gain = v.target;
                     v.fadeLeft = 0;
                 }
-                // A reflection that has to come later (its source moved away from the listener or
-                // behind the speakers) crossfades there rather than gliding, so it is never heard
-                // early while its delay catches up with the direct sound's; getting earlier glides.
-                feral_motion_params rm = *job.motion;
-                if (v.delay.length == 0 && v.delay.target - v.delay.current > 0.001 * core->sampleRate) rm.jump = 0;
-                const DelayPlan plan = advance(v.delay, rm, frames);
+                const DelayPlan plan = advance(v.delay, *job.motion, frames);
                 float *b = core->busScratch + static_cast<size_t>(bus) * frames;
                 std::fill(b, b + frames, 0.0f);
                 if (plan.crossfading) {

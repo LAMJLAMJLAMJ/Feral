@@ -109,4 +109,45 @@ final class ReverbTimingTests: XCTestCase {
             }
         }
     }
+
+    /// Switching a source's room to none and back: the room's tail had waited only for the sources
+    /// sending to it, so with none it stopped waiting, and coming back crossfaded from the short
+    /// pre-delay to the long one, playing the tail early for a moment.
+    func testReverbStaysBehindAfterSwitchingTheRoomOffAndOn() throws {
+        let listener = Position(0, 10, 1.2)
+        for y in [5.0, -30] {
+            let (dry, tail, early) = try configs(preset: .studio, listener: listener, source: Position(2, y, 1.6))
+            var none = tail
+            none.sources[1].reverb = nil
+            let rate = dry.sampleRate
+            let block = Int(0.5 * rate)
+            for (what, wet) in [("tail", tail), ("reflections", early)] {
+                let d = try OfflineRenderer(config: dry), w = try OfflineRenderer(config: wet)
+                var a: [[Float]] = Array(repeating: [], count: dry.outputs), r = a
+                func play(_ x: [Float]) {
+                    var input = [[Float]](repeating: [], count: dry.inputs)
+                    input[1] = x
+                    let ya = d.render(length: x.count, input: input), yw = w.render(length: x.count, input: input)
+                    for o in 0..<dry.outputs {
+                        a[o] += ya[o]
+                        r[o] += zip(yw[o], ya[o]).map { $0 - $1 }
+                    }
+                }
+                func click(at k: Int, of n: Int) -> [Float] { var x = [Float](repeating: 0, count: n); x[k] = 1; return x }
+                play(click(at: 0, of: block))                    // settled in the room
+                try w.core.publish(SpatialRenderer(config: none).makeState())
+                play([Float](repeating: 0, count: block))         // no room
+                try w.core.publish(SpatialRenderer(config: wet).makeState())
+                let start = 2 * block
+                play(click(at: 128, of: block))                  // a click just after coming back
+                play(click(at: 0, of: block))                    // and once settled
+                for (label, at) in [("just after", start + 128), ("settled", start + block)] {
+                    let end = at + Int(0.3 * rate)
+                    let direct = try XCTUnwrap(arrival(a, dry, listener: listener, from: at, to: end))
+                    let first = try XCTUnwrap(arrival(r, wet, listener: listener, from: at, to: end), "\(what) \(label)")
+                    XCTAssertGreaterThan(first, direct + 0.5, "source y \(y), \(label) the room came back: \(what) at \(first) ms, direct at \(direct) ms")
+                }
+            }
+        }
+    }
 }
