@@ -248,6 +248,8 @@ struct SidebarView: View {
     @State private var deletingMany: [Source] = []
     @State private var deletingSpeakers: [Speaker] = []
     @State private var deletingGroup: SpeakerGroup?
+    /// Speakers > Layout is open.
+    @State private var addingLayout = false
     /// The rows selected when there are more than one (⌘-click or ⇧-click); otherwise `selection` is it.
     @Binding var multiple: Set<Selection>
 
@@ -402,6 +404,12 @@ struct SidebarView: View {
         } message: {
             Text(deletingMany.map(\.label).joined(separator: ", ") + ". They stop playing at once.")
         }
+        .sheet(isPresented: $addingLayout) {
+            LayoutSheet(model: model) { new in
+                multiple = []
+                selection = new
+            }
+        }
         .confirmationDialog(deletingSpeakers.count == 1 ? "Delete \(deletingSpeakers[0].label)?" : "Delete \(deletingSpeakers.count) speakers?",
                             isPresented: Binding(get: { !deletingSpeakers.isEmpty }, set: { if !$0 { deletingSpeakers = [] } }),
                             titleVisibility: .visible) {
@@ -555,6 +563,11 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Add a speaker on the next free Feral output; set its position in the inspector and tick its output groups")
+                Button { addingLayout = true } label: {
+                    Label("Layout", systemImage: "hifispeaker.2")
+                }
+                .buttonStyle(.borderless)
+                .help("Add a whole layout from a preset (Dolby Atmos 7.1.4, 5.1, Auro-3D, 22.2, rings, domes, a line), round the listener on free outputs, with an output group")
                 Button {
                     let members = selectedSpeakers(state).map(\.id)
                     multiple = []
