@@ -30,6 +30,8 @@ public final class SpatialRenderer {
     public var positions: [Position] { sources.map(\.position) }
     private var taps: [[Tap]]
     private let rooms: [RoomRender]
+    /// The speakers by engine output (from 0).
+    private let speakerByOutput: [Int: SpeakerConfig]
     /// Per source, what it plays into its room (none when it has no reverb).
     private var reverbs: [SourceReverbTaps?]
 
@@ -39,14 +41,15 @@ public final class SpatialRenderer {
         public var room: Int
         /// Linear.
         public var send: Float
-        /// Seconds from the input to the source's direct sound (its earliest Delay group feed, else 0):
-        /// the reflections and the room's tail start after it.
+        /// Seconds from the input until the source's direct sound reaches the listener: its earliest
+        /// speaker feed plus that speaker's alignment delay and its distance to the listener. The
+        /// reflections and the room's tail are timed to reach the listener after it.
         public var direct: Double = 0
         public var reflections: [ReflectionTaps]
     }
 
     public struct ReflectionTaps: Equatable {
-        /// Seconds after the source's earliest speaker feed.
+        /// Seconds from the input, so that it reaches the listener after the direct sound.
         public var delay: Double
         /// Linear, before panning.
         public var gain: Float
@@ -174,6 +177,7 @@ public final class SpatialRenderer {
         outputParams = params
         sources = config.sources
         rooms = config.rooms.map { RoomRender($0, speakers: config.speakers, sampleRate: config.sampleRate) }
+        speakerByOutput = Dictionary(config.speakers.map { ($0.output - 1, $0) }, uniquingKeysWith: { a, _ in a })
         taps = Array(repeating: [], count: config.sources.count)
         reverbs = Array(repeating: nil, count: config.sources.count)
         for i in config.sources.indices {
@@ -252,12 +256,16 @@ public final class SpatialRenderer {
     /// early reflections.
     private func addReverb(to state: RenderState) {
         let c = feral_speed_of_sound(config.airTemperatureC)
-        // A room's tail is shared, so it waits for the latest direct sound among the sources sending
-        // to it: with a Delay group that is its precedence (10 ms by default), constant as sources move.
+        // A room's tail is shared, so it waits until the latest direct sound among the sources sending
+        // to it has reached the listener, less the time its own first speaker takes to get there.
         var latestDirect = [Double](repeating: 0, count: rooms.count)
         for rv in reverbs.compactMap({ $0 }) where rv.send != 0 && latestDirect.indices.contains(rv.room) {
-            latestDirect[rv.room] = max(latestDirect[rv.room], rv.direct)
+            let r = rooms[rv.room]
+            let first = r.outputs.map { lag(output: $0, listener: r.config.listener) }.min() ?? 0
+            latestDirect[rv.room] = max(latestDirect[rv.room], rv.direct - first)
         }
+        // In 2 ms steps (rounded up), so a moving source doesn't keep the tail's pre-delay crossfading.
+        latestDirect = latestDirect.map { ($0 / 0.002).rounded(.up) * 0.002 }
         for (k, room) in rooms.enumerated() {
             let r = room.config
             let on = r.on && !room.outputs.isEmpty
@@ -297,12 +305,13 @@ public final class SpatialRenderer {
         guard !source.mute, let rv = source.reverb, rooms.indices.contains(rv.room) else { return nil }
         let room = rooms[rv.room]
         guard room.config.on, !room.outputs.isEmpty else { return nil }
-        // The direct sound leaves at the source's earliest Delay group feed (precedence and distance
-        // make those late); the reflections and the tail must not beat it.
-        let base = taps[index].filter(\.delayed).map(\.delay).min() ?? 0
-        var result = SourceReverbTaps(room: rv.room, send: Float(pow(10, rv.sendDB / 20)), direct: base, reflections: [])
-        guard let earlyDB = rv.earlyDB else { return result }
+        // When the direct sound reaches the listener: through whichever of its speakers is first there
+        // (a Delay group's feeds are late by its precedence and the source's distance behind them, and
+        // a speaker near the listener is heard before a far one). Every speaker feed counts.
         let r = room.config
+        let arrival = taps[index].map { $0.delay + lag(output: $0.output, listener: r.listener) }.min() ?? 0
+        var result = SourceReverbTaps(room: rv.room, send: Float(pow(10, rv.sendDB / 20)), direct: arrival, reflections: [])
+        guard let earlyDB = rv.earlyDB else { return result }
         let level = pow(10, (earlyDB + r.earlyDB) / 20)
         let found = ImageSources.reflections(source: source.position, listener: r.listener, low: r.low, high: r.high,
                                              absorption: r.absorption, speedOfSound: feral_speed_of_sound(config.airTemperatureC))
@@ -311,9 +320,19 @@ public final class SpatialRenderer {
             var outs: [(output: Int, gain: Float)] = []
             for (k, g) in gains.enumerated() where abs(g) > 1e-6 { outs.append((room.outputs[k], g)) }
             guard !outs.isEmpty else { continue }
-            result.reflections.append(ReflectionTaps(delay: base + f.delay, gain: Float(level * f.gain), outputs: outs, image: f.image))
+            // Its own speakers' first arrival is f.delay after the direct sound's (at least 1 ms).
+            let first = outs.map { lag(output: $0.output, listener: r.listener) }.min() ?? 0
+            result.reflections.append(ReflectionTaps(delay: max(0, arrival - first) + f.delay, gain: Float(level * f.gain),
+                                                     outputs: outs, image: f.image))
         }
         return result
+    }
+
+    /// Seconds from an output's feed to the listener hearing it: the speaker's alignment delay and its
+    /// distance. Outputs that are not speakers take none.
+    private func lag(output: Int, listener: Position) -> Double {
+        guard let s = speakerByOutput[output] else { return 0 }
+        return s.delayMS / 1000 + s.position.distance(to: listener) / feral_speed_of_sound(config.airTemperatureC)
     }
 
     private func computeTaps(source index: Int) -> [Tap] {

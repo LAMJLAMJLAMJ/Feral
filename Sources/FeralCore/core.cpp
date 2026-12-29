@@ -1514,7 +1514,12 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
                     v.gain = v.target;
                     v.fadeLeft = 0;
                 }
-                const DelayPlan plan = advance(v.delay, *job.motion, frames);
+                // A reflection that has to come later (its source moved away from the listener or
+                // behind the speakers) crossfades there rather than gliding, so it is never heard
+                // early while its delay catches up with the direct sound's; getting earlier glides.
+                feral_motion_params rm = *job.motion;
+                if (v.delay.length == 0 && v.delay.target - v.delay.current > 0.001 * core->sampleRate) rm.jump = 0;
+                const DelayPlan plan = advance(v.delay, rm, frames);
                 float *b = core->busScratch + static_cast<size_t>(bus) * frames;
                 std::fill(b, b + frames, 0.0f);
                 if (plan.crossfading) {
