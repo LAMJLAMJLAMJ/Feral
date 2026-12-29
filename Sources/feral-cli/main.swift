@@ -15,6 +15,7 @@
 //   feral-cli midi program N | note N | cc N V | msc go [CUE] | mtc [TIME] | list     MIDI to the engine
 //   feral-cli motion ... | ltc-wav OUT.wav                               motion clips, tempo, timecode
 //   feral-cli layout list | layout add PRESET [radius=M | box=W,D,H] ...   speakers from layout presets
+//   feral-cli layout import FILE.xld [turn=DEG] [centre] [merge=M] ...    speakers from Soundvision or ArrayCalc
 //   feral-cli meters [all] [--seconds S] | monitor [--seconds S]         levels, and the OSC/MIDI it hears
 //
 // --config defaults to the engine's own settings, ~/Library/Application Support/Feral/engine.json.
@@ -338,6 +339,10 @@ default:
     Speaker layouts from presets (Dolby Atmos, ITU surround, Auro-3D, 22.2, rings, domes, a line):
     feral-cli layout list                             every preset
     feral-cli layout add PRESET [radius=M | box=W,D,H] [first=OUTPUT] [group=NAME | nogroup] [renderer=vbap] [nolfe] [dry]
+    feral-cli layout import FILE.xld [turn=180] [mirror] [move=X,Y,Z | centre] [merge=M] [only=A1,OH] [skip=SUB]
+              [delays] [nolfe] [first=OUTPUT] [group=NAME | nogroup] [renderer=delay] [dry]
+                                                      speakers from an EASE file (Soundvision Export > EASE,
+                                                      ArrayCalc File > Export > EASE > Coordinates of all sources)
               rings, domes: [rings=12@0,8@30,1@90] [centre]    line: [count=N] [width=M] [distance=M] [height=M]
                                                       add the speakers round the listener on free outputs, with an
                                                       output group (LFE channels join the LFE group); dry only prints them
