@@ -1,4 +1,4 @@
-// feral-engine: the headless engine process. launchd starts it at login and restarts it within
+// feral-engine: the headless engine process. launchd runs it (at login only if that is turned on) and restarts it within
 // about a second if it crashes (see launchd/local.feral.engine.plist and scripts/install-engine.sh).
 //
 //   feral-engine devices                       list Core Audio devices with their UIDs and channels
