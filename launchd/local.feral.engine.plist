@@ -7,6 +7,8 @@
   KeepAlive restarts the engine when it crashes or exits with an error, ThrottleInterval keeps the
   restart to about a second, and a clean stop (SIGTERM, exit status 0) is left stopped.
   ProcessType Interactive keeps macOS from treating it as a throttled background job.
+  RunAtLoad starts it when the agent is loaded. install-engine.sh then disables the agent (unless
+  start at login is on), which leaves it running but keeps launchd from loading it at the next login.
 -->
 <plist version="1.0">
 <dict>

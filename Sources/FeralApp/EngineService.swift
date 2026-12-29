@@ -46,6 +46,11 @@ final class EngineService: ObservableObject {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(Self.label).plist").path
     }
+    /// scripts/install-engine.sh keeps start at login on across reinstalls only while this file exists.
+    private var loginFlag: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Feral/start-at-login")
+    }
 
     init() {
         refresh()
@@ -104,6 +109,12 @@ final class EngineService: ObservableObject {
     func setStartsAtLogin(_ on: Bool) {
         run(on ? "turn on start at login" : "turn off start at login") { [self] in
             try check(launchctl([on ? "enable" : "disable", target]))
+            if on {
+                try? FileManager.default.createDirectory(at: loginFlag.deletingLastPathComponent(), withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: loginFlag.path, contents: nil)
+            } else {
+                try? FileManager.default.removeItem(at: loginFlag)
+            }
         }
     }
 
@@ -232,7 +243,7 @@ struct EngineServiceRow: View {
             Spacer(minLength: 4)
             if local && service.state != .notInstalled {
                 if service.state.isRunning {
-                    Button("Stop") { service.stop() }.help("Stop the engine (it stays stopped until Start or the next login)")
+                    Button("Stop") { service.stop() }.help("Stop the engine (it stays stopped until Start, or the next login if Start at login is on)")
                 } else {
                     Button("Start") { service.start() }.help("Start the engine")
                 }
