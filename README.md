@@ -252,6 +252,8 @@ In Max, set Audio Status to BlackHole 64ch at 48 kHz. Meter (or listen to) `adc~
 
 For the headphone monitor, open Audio > Patch, Outputs, patch the last two rows (Binaural L and R) to card outputs 59 and 60 and Apply, then listen to `adc~` 59 and 60 in Max.
 
+`max/FeralTest.maxpat` does all of this in one patch: test sources, a plan to drag sources over OSC, source and room controls, meters for every output and the headphones. See `max/README.md` for its setup.
+
 `feral-engine devices` gives the exact name and channel count. With BlackHole 16ch, the 26-output example does not fit: use `"outputs": 14`, `"firstOutputChannel": 3` and a smaller show. With 128ch you can go up to 64 in and 64 out. BlackHole runs on its own clock, which is fine for testing but is not what a show would use.
 
 ## OSC, MIDI and the trigger map
