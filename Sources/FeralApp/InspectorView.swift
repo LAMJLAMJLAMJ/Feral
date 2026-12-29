@@ -478,6 +478,7 @@ struct SnapshotInspector: View {
     @Binding var selection: Selection?
     @State private var name = ""
     @State private var recallFade: Double?
+    @AppStorage("snapshotsSafe") private var snapshotsSafe = false
 
     var body: some View {
         Form {
@@ -494,6 +495,8 @@ struct SnapshotInspector: View {
                 Button("Recall over \(snapshot.fadeSeconds.short) s") { model.recall(snapshot) }
                 Button("Recall now") { model.recall(snapshot, fadeSeconds: 0) }
                 Button("Update from the sources as they are") { model.restore(snapshot) }
+                    .disabled(snapshotsSafe)
+                    .help(snapshotsSafe ? "Safe mode is on (lock at the top of the snapshot list)" : "")
                 Button("Add a cue for it") { if let id = model.addCue(for: snapshot) { selection = .cue(id) } }
                 Button("Delete", role: .destructive) {
                     model.apply(.removeSnapshot(id: snapshot.id))
