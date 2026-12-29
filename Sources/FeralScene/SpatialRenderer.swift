@@ -39,6 +39,9 @@ public final class SpatialRenderer {
         public var room: Int
         /// Linear.
         public var send: Float
+        /// Seconds from the input to the source's direct sound (its earliest Delay group feed, else 0):
+        /// the reflections and the room's tail start after it.
+        public var direct: Double = 0
         public var reflections: [ReflectionTaps]
     }
 
@@ -249,13 +252,19 @@ public final class SpatialRenderer {
     /// early reflections.
     private func addReverb(to state: RenderState) {
         let c = feral_speed_of_sound(config.airTemperatureC)
+        // A room's tail is shared, so it waits for the latest direct sound among the sources sending
+        // to it: with a Delay group that is its precedence (10 ms by default), constant as sources move.
+        var latestDirect = [Double](repeating: 0, count: rooms.count)
+        for rv in reverbs.compactMap({ $0 }) where rv.send != 0 && latestDirect.indices.contains(rv.room) {
+            latestDirect[rv.room] = max(latestDirect[rv.room], rv.direct)
+        }
         for (k, room) in rooms.enumerated() {
             let r = room.config
             let on = r.on && !room.outputs.isEmpty
             var p = RoomParams(sampleRate: sampleRate)
             p.on = on
             p.decay = (r.decayS * r.lowDecay, r.decayS, r.decayS * r.highDecay)
-            p.predelay = r.predelayMS / 1000 * sampleRate
+            p.predelay = min(r.predelayMS / 1000 + latestDirect[k], Double(FERAL_ROOM_MAX_PREDELAY)) * sampleRate
             p.lineLength = min(max(r.meanFreeTime(speedOfSound: c), Double(FERAL_ROOM_MIN_LINE)), Double(FERAL_ROOM_MAX_LINE)) * sampleRate
             p.diffusion = r.diffusion
             p.modulation = r.modulation
@@ -288,12 +297,13 @@ public final class SpatialRenderer {
         guard !source.mute, let rv = source.reverb, rooms.indices.contains(rv.room) else { return nil }
         let room = rooms[rv.room]
         guard room.config.on, !room.outputs.isEmpty else { return nil }
-        var result = SourceReverbTaps(room: rv.room, send: Float(pow(10, rv.sendDB / 20)), reflections: [])
+        // The direct sound leaves at the source's earliest Delay group feed (precedence and distance
+        // make those late); the reflections and the tail must not beat it.
+        let base = taps[index].filter(\.delayed).map(\.delay).min() ?? 0
+        var result = SourceReverbTaps(room: rv.room, send: Float(pow(10, rv.sendDB / 20)), direct: base, reflections: [])
         guard let earlyDB = rv.earlyDB else { return result }
         let r = room.config
         let level = pow(10, (earlyDB + r.earlyDB) / 20)
-        // Reflections come after the source's earliest speaker feed (a Delay group's feeds are late).
-        let base = taps[index].filter(\.delayed).map(\.delay).min() ?? 0
         let found = ImageSources.reflections(source: source.position, listener: r.listener, low: r.low, high: r.high,
                                              absorption: r.absorption, speedOfSound: feral_speed_of_sound(config.airTemperatureC))
         for f in found {
