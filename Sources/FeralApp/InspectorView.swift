@@ -548,9 +548,10 @@ struct CueInspector: View {
                 }
                 Toggle("Auto-follow (go on to the next cue when the fade ends)",
                        isOn: Binding(get: { cue.autoFollow }, set: { v in set { $0.autoFollow = v } }))
-                Toggle("Take sources back from QLab or tracking",
+                Toggle("Take sources back from QLab, tracking or motion",
                        isOn: Binding(get: { cue.reclaim }, set: { v in set { $0.reclaim = v } }))
             }
+            CueMotionSection(model: model, state: state, cue: cue)
             Section {
                 Button("GO this cue") { model.go(cue.id.uuidString) }
                 Button("Delete", role: .destructive) {

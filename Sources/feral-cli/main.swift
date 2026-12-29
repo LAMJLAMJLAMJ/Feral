@@ -12,7 +12,8 @@
 //             | cue NUMBER SNAPSHOT [--fade S] [--name N] [--follow] | stop | save     the running engine
 //   feral-cli trigger list|add|remove | admbox | release SOURCE...      the trigger map, ADM box, owners
 //   feral-cli osc ADDRESS [ARGS] | osc-watch [--adm]                     OSC to and from the engine
-//   feral-cli midi program N | note N | cc N V | msc go [CUE] | list     MIDI to the engine
+//   feral-cli midi program N | note N | cc N V | msc go [CUE] | mtc [TIME] | list     MIDI to the engine
+//   feral-cli motion ... | ltc-wav OUT.wav                               motion clips, tempo, timecode
 //   feral-cli meters [all] [--seconds S] | monitor [--seconds S]         levels, and the OSC/MIDI it hears
 //
 // --config defaults to the engine's own settings, ~/Library/Application Support/Feral/engine.json.
@@ -45,6 +46,8 @@ var oscPort: Int?
 var adm = false
 var channel: Int?
 var midiDestination = "Feral"
+var fps: Double?
+var startTime: String?
 var files: [String] = []
 while !args.isEmpty {
     let arg = args.removeFirst()
@@ -69,6 +72,10 @@ while !args.isEmpty {
         guard let n = Int(value()) else { fail("--channel needs a number from 1 to 16") }
         channel = n
     case "--to": midiDestination = value()
+    case "--fps":
+        guard let n = Double(value()) else { fail("--fps needs 24, 25 or 30") }
+        fps = n
+    case "--start": startTime = value()
     case "--port":
         guard let n = Int(value()) else { fail("--port needs a number") }
         port = n
@@ -265,6 +272,16 @@ case "midi":
     fail("MIDI needs macOS")
     #endif
 
+case "ltc-wav":
+    writeLTCFile(files)
+
+case "motion":
+    #if canImport(Network)
+    runMotionCommand(files)
+    #else
+    fail("talking to the engine needs macOS")
+    #endif
+
 case "status", "go", "recall", "move", "store", "cue", "stop", "save", "trigger", "admbox", "release", "meters", "monitor", "device", "patch":
     #if canImport(Network)
     runEngineCommand(command, files)
@@ -310,14 +327,31 @@ default:
     feral-cli trigger add cc 20 127 stop              CC 20 at 127 stops every fade
     feral-cli trigger add osc /my/address any go      an OSC message (any first value) runs the next cue
     feral-cli trigger add msc go any go {value}       MSC (GO with any cue fires that cue; on without triggers)
+    feral-cli trigger add program any motion play scene {value}   a program change plays the motion scene with its number
     feral-cli trigger remove N                        remove trigger N (as trigger list numbers them)
     feral-cli admbox [MINX MINY MINZ MAXX MAXY MAXZ]  show or set the box ADM-OSC's -1 to 1 spans (metres)
+
+    Motion clips (moving sources along paths), their tempo and timecode:
+    feral-cli motion                                  tracks, clips, scenes, tempo, the clock and what plays
+    feral-cli motion add SHAPE SOURCE... [track=N] [row=R] [seconds=S|beats=B|bars=B] [size=W,D[,H]]
+              [centre=X,Y,Z] [rotation=DEG] [tilt=DEG] [loop=loop|once|N] [then=stop|next|first|random|row:N]
+              [start=free|beat|bar] [glide=S] [speed=X] [spacing=0-1] [shape=keep] [leader=SOURCE] [delay=S]
+                                                      add a clip; SHAPE: circle, line, figure8, spiral, wander, follow
+    feral-cli motion play|stop|pause|resume scene ROW | clip TRACK ROW | track TRACK [now]
+    feral-cli motion play | pause | stop              run or pause the motion clock; stop every clip
+    feral-cli motion bpm BPM [BEATS] | speed X        the tempo (beats a bar), every clip's speed
+    feral-cli motion sync internal | mtc | ltc INPUT  what the motion clock follows
+    feral-cli motion scene ROW NAME                   name a scene (row)
+    feral-cli motion at TIME play scene 2             a timecode trigger (any motion action, go CUE); at clear
+    feral-cli motion remove TRACK                     remove a track and its clips
+    feral-cli ltc-wav OUT.wav [--start T] [--seconds S] [--fps F]   write LTC to play into Feral (default 01:00:00:00, 60 s, 25)
 
     OSC and MIDI, as QLab, a console or Max would send them:
     feral-cli osc ADDRESS [ARGS]                      send one OSC message: feral-cli osc /feral/source/1/xyz 2 6 1.6
     feral-cli osc-watch [--adm] [--seconds S]         print every change the engine sends its OSC subscribers
     feral-cli midi program N | note N | cc N V | msc go [CUE] [--channel C] [--to DEST]
                                                       send MIDI to the engine's "Feral" destination
+    feral-cli midi mtc [TIME] [--seconds S] [--fps F]  run MIDI timecode from TIME (default 01:00:00:00) for S seconds (30)
     feral-cli midi list                               the MIDI destinations on this Mac
 
     --config defaults to \(EngineConfig.defaultURL.path); --show PATH plays another show offline;

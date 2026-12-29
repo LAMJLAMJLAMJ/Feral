@@ -147,6 +147,17 @@ public final class RenderCore {
     /// Picks the input (from 0) the analysis tap keeps, or none.
     public func setAnalysisInput(_ input: Int?) { feral_core_set_analysis_input(pointer, Int32(input ?? -1)) }
 
+    /// Picks the input (from 0) the timecode tap keeps raw, for LTC, or none.
+    public func setTimecodeInput(_ input: Int?) { feral_core_set_timecode_input(pointer, Int32(input ?? -1)) }
+
+    /// The timecode tap's samples since `position` (moved on past them), up to a tap's worth.
+    public func readTimecode(after position: inout UInt64) -> [Float] {
+        var out = [Float](repeating: 0, count: Int(FERAL_TIMECODE_FRAMES))
+        let n = out.withUnsafeMutableBufferPointer { feral_core_read_timecode(pointer, $0.baseAddress, Int32($0.count), &position) }
+        out.removeLast(out.count - Int(n))
+        return out
+    }
+
     /// The analysed input's newest samples before and after its EQ and compressor, and how many the
     /// tap has taken since the input was picked.
     public func readAnalysis(frames: Int) -> (pre: [Float], post: [Float], written: UInt64) {

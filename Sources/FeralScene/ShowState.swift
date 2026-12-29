@@ -41,6 +41,11 @@ public enum Command: Codable, Equatable {
     case setRoom(room: Room)
     /// Removes a room; the sources that played into it play into none.
     case removeRoom(id: UUID)
+    /// Adds a motion track (with its clips), or replaces the one with the same id.
+    case setMotionTrack(track: MotionTrack)
+    case removeMotionTrack(id: UUID)
+    /// Sets the motion tempo and clock, the scenes' names and the timecode triggers (tracks stay).
+    case setMotionTransport(tempo: MotionTempo, scenes: [MotionScene], timecodeTriggers: [TimecodeTrigger])
 
     /// The sources whose values the command sets directly, so a fade running on them stops.
     public var touchedSources: [UUID] {
@@ -175,6 +180,7 @@ public struct ShowState: Equatable {
             guard let i = sourceIndex(id) else { throw ConfigError("no source has id \(id)") }
             show.sources.remove(at: i)
             for g in show.sourceGroups.indices { show.sourceGroups[g].sources.removeAll { $0 == id } }
+            forgetInMotion(source: id)
             return .layout(crossfade: true)
 
         case .setSourceGroup(let group):
@@ -201,6 +207,11 @@ public struct ShowState: Equatable {
             guard let i = show.sourceGroups.firstIndex(where: { $0.id == id }) else { throw ConfigError("no source group has id \(id)") }
             let members = Set(show.sourceGroups[i].sources)
             show.sourceGroups.remove(at: i)
+            for t in show.motion.tracks.indices where show.motion.tracks[t].sourceGroup == id {
+                // The track keeps moving the group's sources.
+                show.motion.tracks[t].sourceGroup = nil
+                show.motion.tracks[t].sources = Array(members).sorted { (sourceIndex($0) ?? 0) < (sourceIndex($1) ?? 0) }
+            }
             return .sources(show.sources.map(\.id).filter { members.contains($0) })
 
         case .setSpeaker(let speaker):
@@ -332,6 +343,36 @@ public struct ShowState: Equatable {
                 }
             }
             return .layout(crossfade: true)
+
+        case .setMotionTrack(let track):
+            try checkTrack(track)
+            if let i = show.motion.tracks.firstIndex(where: { $0.id == track.id }) {
+                if show.motion.tracks.contains(where: { $0.id != track.id && $0.number == track.number }) {
+                    throw ConfigError("motion: another track is number \(track.number)")
+                }
+                show.motion.tracks[i] = track
+            } else {
+                guard show.motion.tracks.count < MotionSettings.maxTracks else { throw ConfigError("motion: at most \(MotionSettings.maxTracks) tracks") }
+                guard !show.motion.tracks.contains(where: { $0.number == track.number }) else {
+                    throw ConfigError("motion: a track is number \(track.number) already")
+                }
+                show.motion.tracks.append(track)
+            }
+            let others = show.motion.tracks.filter { $0.id != track.id }.flatMap(\.clips).map(\.id)
+            for c in track.clips where others.contains(c.id) { throw ConfigError("motion: two clips have the id \(c.id)") }
+            return .none
+
+        case .removeMotionTrack(let id):
+            guard let i = show.motion.tracks.firstIndex(where: { $0.id == id }) else { throw ConfigError("no motion track has id \(id)") }
+            show.motion.tracks.remove(at: i)
+            return .none
+
+        case .setMotionTransport(let tempo, let scenes, let triggers):
+            var m = show.motion
+            m.tempo = tempo; m.scenes = scenes; m.timecodeTriggers = triggers
+            try checkMotion(m)
+            show.motion = m
+            return .none
         }
     }
 
@@ -407,6 +448,7 @@ public struct ShowState: Equatable {
         for s in show.sources { try checkValues(s) }
         for s in system.lfeSpeakers where speaker(s) == nil { throw ConfigError("the LFE speakers list \(s), which does not exist") }
         try show.control.check()
+        try checkMotion(show.motion)
     }
 
     // MARK: Snapshots

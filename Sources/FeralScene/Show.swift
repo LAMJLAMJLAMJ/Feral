@@ -461,14 +461,16 @@ public struct Cue: Codable, Equatable, Identifiable {
     /// Hand the snapshot's sources back to cues first, so it moves them even where QLab or tracking
     /// had taken them over (see PositionOwner).
     public var reclaim: Bool
+    /// Motion to play or stop when the cue runs (after its snapshot starts): scenes, clips, tracks.
+    public var motion: [MotionAction]
 
     public init(id: UUID = UUID(), number: String, name: String? = nil, snapshot: UUID? = nil, fadeSeconds: Double? = nil,
-                curve: FadeCurve? = nil, autoFollow: Bool = false, reclaim: Bool = false) {
+                curve: FadeCurve? = nil, autoFollow: Bool = false, reclaim: Bool = false, motion: [MotionAction] = []) {
         self.id = id; self.number = number; self.name = name; self.snapshot = snapshot; self.fadeSeconds = fadeSeconds
-        self.curve = curve; self.autoFollow = autoFollow; self.reclaim = reclaim
+        self.curve = curve; self.autoFollow = autoFollow; self.reclaim = reclaim; self.motion = motion
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, snapshot, fadeSeconds, curve, autoFollow, reclaim }
+    enum CodingKeys: String, CodingKey { case id, number, name, snapshot, fadeSeconds, curve, autoFollow, reclaim, motion }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -484,6 +486,7 @@ public struct Cue: Codable, Equatable, Identifiable {
         curve = try c.decodeIfPresent(FadeCurve.self, forKey: .curve)
         autoFollow = try c.decodeIfPresent(Bool.self, forKey: .autoFollow) ?? false
         reclaim = try c.decodeIfPresent(Bool.self, forKey: .reclaim) ?? false
+        motion = try c.decodeIfPresent([MotionAction].self, forKey: .motion) ?? []
     }
 
     /// The number as a value to sort by: "12.5" after "12" and before "13".
@@ -506,17 +509,21 @@ public struct Show: Codable, Equatable {
     public var control: ControlSettings
     /// The reverb's rooms (up to Room.maxRooms).
     public var rooms: [Room]
+    /// Motion clips, their tempo and timecode triggers.
+    public var motion: MotionSettings
 
     public init(name: String, sources: [Source] = [], groups: [SpeakerGroup] = [], snapshots: [Snapshot] = [],
-                cues: [Cue] = [], control: ControlSettings = ControlSettings(), rooms: [Room] = []) {
+                cues: [Cue] = [], control: ControlSettings = ControlSettings(), rooms: [Room] = [],
+                motion: MotionSettings = MotionSettings()) {
         schema = showSchema
         self.name = name; self.sources = sources; self.groups = groups; self.snapshots = snapshots; self.cues = cues
         self.control = control
         self.rooms = rooms
+        self.motion = motion
         sourceGroups = []
     }
 
-    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms }
+    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms, motion }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -532,6 +539,7 @@ public struct Show: Codable, Equatable {
         cues = try c.decodeIfPresent([Cue].self, forKey: .cues) ?? []
         control = try c.decodeIfPresent(ControlSettings.self, forKey: .control) ?? ControlSettings()
         rooms = try c.decodeIfPresent([Room].self, forKey: .rooms) ?? []
+        motion = try c.decodeIfPresent(MotionSettings.self, forKey: .motion) ?? MotionSettings()
         // Migrations from older schemas go here, oldest first.
         schema = showSchema
     }

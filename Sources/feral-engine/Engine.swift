@@ -85,6 +85,9 @@ final class Engine {
         var outputs: Int
     }
     private var monitorKey: MonitorKey?
+
+    // Motion clips, their clock and timecode
+    private var motion: MotionRunner!
     private var hrirCache: (path: String, rate: Double, set: HRIRSet)?
 
     init(options: Options, config: EngineConfig) {
@@ -105,6 +108,7 @@ final class Engine {
             log("render: \(workers) worker thread(s) beside the audio thread")
             openShow()
             do { try publishLayout(fadeFrames: 0) } catch { log("error: \(error); playing silence until the show or settings are fixed") }
+            startMotionClips()
             rebuildMonitor()
             applyListen()
             applyTestSignal()
@@ -240,6 +244,10 @@ final class Engine {
         if case .removeSource(let id) = command, owners.removeValue(forKey: id) != nil { statusChanged = true }
         if statusChanged { broadcastStatus() }
         echo(command)
+        switch command {
+        case .setMotionTrack, .removeMotionTrack, .setMotionTransport: motion?.showChanged()
+        default: break
+        }
     }
 
     // MARK: - The monitor
@@ -460,6 +468,12 @@ final class Engine {
         if cue.reclaim, let id = cue.snapshot, let snapshot = scene.snapshot(id) {
             release(snapshot.sources.map(\.id), origin: "cue \(cue.label)")
         }
+        // The cue's motion (scenes and clips to play or stop) runs as its snapshot starts.
+        defer {
+            for a in cue.motion {
+                do { try motion.perform(a, origin: "cue \(cue.label)") } catch { log("cue \(cue.label): motion \(a): \(error)") }
+            }
+        }
         if let id = cue.snapshot, let snapshot = scene.snapshot(id) {
             let seconds = cue.fadeSeconds ?? snapshot.fadeSeconds
             log("cue \(cue.label) GO (\(origin)): snapshot \(snapshot.label) over \(seconds) s")
@@ -484,6 +498,7 @@ final class Engine {
         server.onConnect = { [weak self] id in
             guard let self else { return }
             server.send(.state(state: FullState(seq: seq, show: scene.show, system: scene.system, status: status)), to: id)
+            if let motion { server.send(.motion(status: motion.status), to: id) }
         }
         server.onDisconnect = { [weak self] id in
             guard let self else { return }
@@ -528,6 +543,7 @@ final class Engine {
                 try save()
             case .refresh:
                 server?.send(.state(state: FullState(seq: seq, show: scene.show, system: scene.system, status: status)), to: client)
+                if let motion { server?.send(.motion(status: motion.status), to: client) }
             case .release(let sources):
                 release(sources, origin: origin)
                 broadcastStatus()
@@ -553,6 +569,8 @@ final class Engine {
                 listenPFL = pfl
                 applyListen()
                 broadcastStatus()
+            case .motion(let action):
+                try motion.perform(action, origin: origin)
             }
         } catch {
             server?.send(.error(message: "\(error)"), to: client)
@@ -774,6 +792,7 @@ final class Engine {
     }
 
     private func handle(_ m: MIDIMessage, from source: String) {
+        if motion?.heard(m) == true { return } // timecode: 100 a second, for the motion clock only
         let actions = ControlMapper(state: scene).triggered(by: m)
         guard !actions.isEmpty else {
             logOnce("midi:\(m)", "midi: \(m) from \(source); no trigger for it")
@@ -852,6 +871,7 @@ final class Engine {
             case .subscribe(let port, let adm): return "subscribed" + (port.map { " (to port \($0))" } ?? "") + (adm ? ", ADM-OSC" : "")
             case .unsubscribe: return "unsubscribed"
             case .reply(let r): return "answered \(r.description)"
+            case .motion(let a): return "motion: \(a)"
             }
         }.joined(separator: "; ")
     }
@@ -908,6 +928,8 @@ final class Engine {
                     }
                 case .reply(let message):
                     if let peer { osc?.send([message], to: peer) }
+                case .motion(let a):
+                    try motion.perform(a, origin: origin)
                 }
             } catch {
                 logOnce("run:\(error)", "\(origin): \(error)")
@@ -966,7 +988,51 @@ final class Engine {
         case .setControl(let c): return "set the trigger map (\(c.triggers.count) trigger(s)) and ADM-OSC box"
         case .setRoom(let r): return "set room \(r.label)"
         case .removeRoom: return "removed a room"
+        case .setMotionTrack(let t): return "set motion track \(t.label) (\(t.clips.count) clip(s))"
+        case .removeMotionTrack: return "removed a motion track"
+        case .setMotionTransport(let tempo, _, let triggers):
+            return String(format: "set the motion tempo to %.1f BPM, clock %@, %d timecode trigger(s)", tempo.bpm, tempo.sync.label, triggers.count)
         }
+    }
+
+    // MARK: - Motion clips
+
+    private func startMotionClips() {
+        let runner = MotionRunner(queue: queue, core: core, sampleRate: config.sampleRate)
+        runner.scene = { [unowned self] in self.scene }
+        runner.owner = { [unowned self] id in self.owners[id] ?? .cues }
+        runner.move = { [unowned self] updates in
+            // Only sources motion still owns (QLab or a drag may have just taken one).
+            let mine = updates.filter { self.owners[$0.id] == .motion }
+            guard !mine.isEmpty else { return }
+            do { try self.apply(.updateSources(updates: mine), origin: "motion", journaled: false) } catch {
+                self.logOnce("motion", "motion: \(error)")
+            }
+        }
+        runner.claim = { [unowned self] ids in
+            self.takeOver(ids)
+            for id in ids { self.owners[id] = .motion }
+            self.broadcastStatus()
+        }
+        runner.release = { [unowned self] ids in
+            let mine = ids.filter { self.owners[$0] == .motion }
+            guard !mine.isEmpty else { return }
+            self.release(mine, origin: "motion")
+        }
+        runner.trigger = { [unowned self] action, origin in
+            log("\(origin): \(action)")
+            let actions: [ControlAction]
+            switch action {
+            case .go(let cue): actions = [.go(cue: cue)]
+            case .recall(let s, let f): actions = [.recall(snapshot: s, fadeSeconds: f)]
+            case .stop: actions = [.stopFades]
+            case .motion(let a): actions = [.motion(a)]
+            }
+            self.run(actions, origin: origin, peer: nil)
+        }
+        runner.send = { [unowned self] status in self.server?.broadcast(.motion(status: status)) }
+        motion = runner
+        runner.start()
     }
 
     // MARK: - Test motion
@@ -1041,6 +1107,7 @@ final class Engine {
             stopFades()
             owners = [:]
             openShow()
+            motion?.showChanged()
             server?.broadcast(.state(state: FullState(seq: seq, show: scene.show, system: scene.system, status: status)))
         }
         // A layout change crossfades, so sources changing groups or renderers move over smoothly.

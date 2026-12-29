@@ -451,6 +451,10 @@ struct feral_core {
     int analysisLast = -1; // audio thread: the input the rings hold
     std::atomic<uint64_t> analysisWritten{0};
     std::array<std::atomic<float>, FERAL_ANALYSIS_FRAMES> analysisPre{}, analysisPost{};
+    // The timecode tap: one input's raw samples, for LTC (feral_core_read_timecode).
+    std::atomic<int> timecodeInput{-1};
+    std::atomic<uint64_t> timecodeWritten{0};
+    std::array<std::atomic<float>, FERAL_TIMECODE_FRAMES> timecodeRing{};
     int meteredInputs = 0, meteredOutputs = 0;
 
     // The monitor, handed over like the render states: the control side stores the newest into
@@ -875,6 +879,24 @@ void feral_core_clear_listen(feral_core *core) {
 
 void feral_core_set_analysis_input(feral_core *core, int input) {
     core->analysisInput.store(input >= 0 && input < FERAL_MAX_CHANNELS ? input : -1, std::memory_order_relaxed);
+}
+
+void feral_core_set_timecode_input(feral_core *core, int input) {
+    core->timecodeInput.store(input >= 0 && input < FERAL_MAX_CHANNELS ? input : -1, std::memory_order_relaxed);
+}
+
+int feral_core_read_timecode(feral_core *core, float *out, int frames, uint64_t *position) {
+    const uint64_t written = core->timecodeWritten.load(std::memory_order_acquire);
+    uint64_t from = *position;
+    if (from > written) from = written; // the tap started again
+    if (written - from > FERAL_TIMECODE_FRAMES) from = written - FERAL_TIMECODE_FRAMES;
+    const int n = static_cast<int>(std::min<uint64_t>(written - from, static_cast<uint64_t>(std::max(frames, 0))));
+    for (int k = 0; k < n; ++k) {
+        out[k] = core->timecodeRing[static_cast<size_t>((from + static_cast<uint64_t>(k)) & (FERAL_TIMECODE_FRAMES - 1))]
+                     .load(std::memory_order_relaxed);
+    }
+    *position = from + static_cast<uint64_t>(n);
+    return n;
 }
 
 uint64_t feral_core_read_analysis(feral_core *core, float *pre, float *post, int frames) {
@@ -1716,6 +1738,16 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
         core->analysisWritten.store(w + static_cast<uint64_t>(frames), std::memory_order_release);
     } else {
         core->analysisLast = -1;
+    }
+    // The timecode tap.
+    if (const int tc = core->timecodeInput.load(std::memory_order_relaxed); tc >= 0) {
+        const float *raw = tc < lines ? core->rawInputs[tc] : nullptr;
+        const uint64_t w = core->timecodeWritten.load(std::memory_order_relaxed);
+        for (int n = 0; n < frames; ++n) {
+            core->timecodeRing[static_cast<size_t>((w + static_cast<uint64_t>(n)) & (FERAL_TIMECODE_FRAMES - 1))].store(
+                raw ? raw[n] : 0.0f, std::memory_order_relaxed);
+        }
+        core->timecodeWritten.store(w + static_cast<uint64_t>(frames), std::memory_order_release);
     }
     for (int in = 0; in < lines; ++in) core->inputLine(in).write(block, source(in), frames);
     core->inputLinesUsed = std::max(core->inputLinesUsed, lines);

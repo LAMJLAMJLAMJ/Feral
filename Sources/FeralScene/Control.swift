@@ -16,6 +16,8 @@ public enum PositionOwner: String, Codable, CaseIterable, Equatable {
     case osc
     /// A tracking system (milestone 5).
     case tracking
+    /// A playing motion clip.
+    case motion
 
     /// "cues", "OSC (QLab)", "tracking", for people.
     public var label: String {
@@ -23,6 +25,7 @@ public enum PositionOwner: String, Codable, CaseIterable, Equatable {
         case .cues: return "cues"
         case .osc: return "OSC (QLab)"
         case .tracking: return "tracking"
+        case .motion: return "motion"
         }
     }
 }
@@ -111,6 +114,8 @@ public enum TriggerAction: Codable, Equatable {
     case recall(snapshot: String, fadeSeconds: Double?)
     /// Stops every running fade.
     case stop
+    /// Plays, stops, pauses or resumes motion clips or scenes.
+    case motion(action: MotionAction)
 }
 
 /// One row of the trigger map: message in, action out.
@@ -180,6 +185,7 @@ extension TriggerAction: CustomStringConvertible {
         case .go(let c): return c.map { "GO cue \($0)" } ?? "GO (next cue)"
         case .recall(let s, let f): return "recall snapshot \(s)" + (f.map { " over \($0) s" } ?? "")
         case .stop: return "stop fades"
+        case .motion(let a): return "motion: \(a)"
         }
     }
 
@@ -190,6 +196,7 @@ extension TriggerAction: CustomStringConvertible {
         case .go(let c): return .go(cue: c.map(fill))
         case .recall(let s, let f): return .recall(snapshot: fill(s), fadeSeconds: f)
         case .stop: return .stop
+        case .motion(let a): return .motion(action: a.filled(with: value))
         }
     }
 }
