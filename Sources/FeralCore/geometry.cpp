@@ -284,9 +284,9 @@ void feral_robin_plus_render(const feral_point *speakers, const double *weights,
                 db -= set.angle_db * std::acos(cosine) * 180 / M_PI;
             }
         }
-        if (set.mix_minus_db > 0 && lead[k] < d0) db -= set.mix_minus_db * (d0 - lead[k]) / c * 1000;
         if (set.fixed_level) db = set.level_db;
-        gains[k] = db < -150 ? 0.0f : static_cast<float>(w * std::pow(10, db / 20));
+        const bool muted = set.mix_minus > 0 && distance[k] < set.mix_minus;
+        gains[k] = muted || db < -150 ? 0.0f : static_cast<float>(w * std::pow(10, db / 20));
         if (set.fixed_delay) delays[k] = 0;
         delays[k] += std::max(0.0, set.over_delay);
     }

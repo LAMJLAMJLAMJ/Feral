@@ -13,20 +13,20 @@ public struct SpeakerSet: Codable, Equatable, Identifiable {
     /// dB less per degree between the source and the speaker, seen from the listener (or the
     /// group's own listening point).
     public var angleDB: Double
-    /// Mix-minus: dB less per millisecond the speaker would have to play early to be in time with
-    /// the source, so speakers a live source has walked past fade away. Needs a fixed distance
-    /// offset (0 for a live source); with the automatic offset no speaker is ever early.
-    public var mixMinusDB: Double
+    /// Mix-minus, in metres: a source closer than this to a speaker in the set is not played
+    /// through it (a live instrument plays through every other speaker but not the ones right by
+    /// it, against feedback). 0 is off.
+    public var mixMinusM: Double
     /// More delay on every speaker in the set, beyond what is calculated, to help the source's image.
     public var overDelayMS: Double
 
     public init(id: UUID = UUID(), number: Int, name: String, distanceDB: Double? = nil, angleDB: Double = 0,
-                mixMinusDB: Double = 0, overDelayMS: Double = 0) {
+                mixMinusM: Double = 0, overDelayMS: Double = 0) {
         self.id = id; self.number = number; self.name = name; self.distanceDB = distanceDB
-        self.angleDB = angleDB; self.mixMinusDB = mixMinusDB; self.overDelayMS = overDelayMS
+        self.angleDB = angleDB; self.mixMinusM = mixMinusM; self.overDelayMS = overDelayMS
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, distanceDB, angleDB, mixMinusDB, overDelayMS }
+    enum CodingKeys: String, CodingKey { case id, number, name, distanceDB, angleDB, mixMinusM, overDelayMS }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -35,7 +35,7 @@ public struct SpeakerSet: Codable, Equatable, Identifiable {
         name = try c.decode(String.self, forKey: .name)
         distanceDB = try c.decodeIfPresent(Double.self, forKey: .distanceDB)
         angleDB = try c.decodeIfPresent(Double.self, forKey: .angleDB) ?? 0
-        mixMinusDB = try c.decodeIfPresent(Double.self, forKey: .mixMinusDB) ?? 0
+        mixMinusM = try c.decodeIfPresent(Double.self, forKey: .mixMinusM) ?? 0
         overDelayMS = try c.decodeIfPresent(Double.self, forKey: .overDelayMS) ?? 0
     }
 
@@ -46,7 +46,7 @@ public struct SpeakerSet: Codable, Equatable, Identifiable {
         guard !name.isEmpty else { throw ConfigError("a speaker set needs a name") }
         if let d = distanceDB, !(0...24).contains(d) { throw ConfigError("speaker set \(name): distance must be from 0 to 24 dB per doubling") }
         guard (0...10).contains(angleDB) else { throw ConfigError("speaker set \(name): angle must be from 0 to 10 dB per degree") }
-        guard (0...20).contains(mixMinusDB) else { throw ConfigError("speaker set \(name): mix-minus must be from 0 to 20 dB per ms") }
+        guard (0...100).contains(mixMinusM) else { throw ConfigError("speaker set \(name): mix-minus must be from 0 to 100 m") }
         guard (0...200).contains(overDelayMS) else { throw ConfigError("speaker set \(name): over-delay must be from 0 to 200 ms") }
     }
 
@@ -55,7 +55,7 @@ public struct SpeakerSet: Codable, Equatable, Identifiable {
         var r = feral_robin_speaker_default()
         r.distance_db = distanceDB ?? -1
         r.angle_db = angleDB
-        r.mix_minus_db = mixMinusDB
+        r.mix_minus = mixMinusM
         r.over_delay = overDelayMS / 1000
         return r
     }

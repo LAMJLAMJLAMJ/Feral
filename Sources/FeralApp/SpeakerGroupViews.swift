@@ -485,11 +485,12 @@ struct SpeakerSetsSection: View {
                     }
                     .help("How much quieter per degree between the source and the speaker, seen from the listener")
                     LabeledContent("Mix-minus") {
-                        LevelSlider(value: set.mixMinusDB, range: 0...6, step: 0.1, unit: "dB", format: { String(format: "%.1f dB per early ms", $0) }) { v in
-                            change(set) { $0.mixMinusDB = v }
+                        LevelSlider(value: set.mixMinusM, range: 0...10, step: 0.1, unit: "m",
+                                    format: { $0 == 0 ? "Off" : String(format: "%.1f m", $0) }) { v in
+                            change(set) { $0.mixMinusM = v }
                         }
                     }
-                    .help("How much quieter per millisecond the speaker would have to play early to be in time: speakers a live source has walked past fade away. Needs the distance offset at 0 (not automatic).")
+                    .help("A source closer than this to one of the set's speakers is not played through that speaker (a live instrument, against feedback); the other speakers still play it. 0 is off.")
                     LabeledContent("Over-delay") {
                         LevelSlider(value: set.overDelayMS, range: 0...30, step: 0.5, unit: "ms") { v in change(set) { $0.overDelayMS = v } }
                     }

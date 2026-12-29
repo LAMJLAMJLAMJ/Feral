@@ -63,9 +63,9 @@ void feral_delay_render(const feral_point *speakers, const double *weights, int 
 //   distance:   the level falls distance_db per doubling of |p_s - p_k| beyond d_r, in place of the
 //               group's rolloff (below 0: the group's rolloff)
 //   angle:      angle_db per degree between the source and the speaker, seen from the reference point
-//   mix-minus:  mix_minus_db per millisecond the speaker would have to play BEFORE the precedence
-//               to be in time, (D_0 - D_k) / c when D_k < D_0 (only with a fixed distance_offset,
-//               such as 0 for a live source: the speakers it has walked past fade away)
+//   mix-minus:  the speaker is muted for a source closer to it than mix_minus metres (a live
+//               instrument plays through every other speaker but not the ones right by it,
+//               against feedback); 0 is off. It wins over a fixed level.
 //   over-delay: over_delay seconds more delay on every speaker of the set
 // and two switches: fixed_delay non-zero plays the set's speakers with no calculated delay (only
 // the over-delay), and fixed_level non-zero plays them at level_db (and their weight) whatever
@@ -74,7 +74,7 @@ void feral_delay_render(const feral_point *speakers, const double *weights, int 
 typedef struct feral_robin_speaker {
     double distance_db;
     double angle_db;
-    double mix_minus_db;
+    double mix_minus;
     double over_delay;
     int fixed_delay;
     int fixed_level;

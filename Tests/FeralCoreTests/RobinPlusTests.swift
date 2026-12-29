@@ -75,18 +75,16 @@ final class RobinPlusTests: XCTestCase {
         for k in speakers.indices { XCTAssertEqual(db(g[k]), -0.1 * angle(speakers[k]), accuracy: 1e-4) }
     }
 
-    func testMixMinusFadesSpeakersBehindALiveSource() {
-        // A live source downstage of the mains: with the offset fixed at 0 (the source's own sound is
-        // first), the mains would have to play early, so mix-minus takes them down.
-        let live = feral_point(x: -4, y: 4, z: 1.7)
-        var params = feral_delay_params(speed_of_sound: c, precedence: 0.01, rolloff: 0, reference_distance: 0,
-                                        distance_offset: 0, planar: 0)
-        let set = sets { $0.mix_minus_db = 1 }
+    func testMixMinusMutesTheSpeakersRightByASource() {
+        // A live instrument 2.5 m from the near main: mix-minus 3 m mutes that main only.
+        let live = feral_point(x: -6, y: 1.5, z: 4)
+        var params = feral_delay_params(speed_of_sound: c, precedence: 0.01, rolloff: 1, reference_distance: 0,
+                                        distance_offset: -1, planar: 0)
+        let set = sets { $0.mix_minus = 3; $0.fixed_level = 1 }
         var g = [Float](repeating: 0, count: speakers.count), d = [Double](repeating: 0, count: speakers.count)
         feral_robin_plus_render(speakers, nil, set, Int32(speakers.count), live, &params, listener, seats, Int32(seats.count), &g, &d)
-        XCTAssertLessThan(db(g[0]), -1, "the main behind the source is down")
-        XCTAssertEqual(d[0], 0.01, accuracy: 1e-12, "and plays after the precedence only")
-        XCTAssertEqual(db(g[2]), 0, accuracy: 1e-4, "a delay speaker in front of it is not")
+        XCTAssertEqual(g[0], 0, "muted, even at a fixed level")
+        for k in 1..<speakers.count { XCTAssertEqual(g[k], 1, accuracy: 1e-6, "the others still play") }
     }
 
     func testFixedDelayAndLevel() {
