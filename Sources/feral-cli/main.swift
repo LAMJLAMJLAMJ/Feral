@@ -14,6 +14,7 @@
 //   feral-cli osc ADDRESS [ARGS] | osc-watch [--adm]                     OSC to and from the engine
 //   feral-cli midi program N | note N | cc N V | msc go [CUE] | mtc [TIME] | list     MIDI to the engine
 //   feral-cli motion ... | ltc-wav OUT.wav                               motion clips, tempo, timecode
+//   feral-cli layout list | layout add PRESET [radius=M | box=W,D,H] ...   speakers from layout presets
 //   feral-cli meters [all] [--seconds S] | monitor [--seconds S]         levels, and the OSC/MIDI it hears
 //
 // --config defaults to the engine's own settings, ~/Library/Application Support/Feral/engine.json.
@@ -275,6 +276,9 @@ case "midi":
 case "ltc-wav":
     writeLTCFile(files)
 
+case "layout":
+    runLayoutCommand(files)
+
 case "motion":
     #if canImport(Network)
     runMotionCommand(files)
@@ -330,6 +334,13 @@ default:
     feral-cli trigger add program any motion play scene {value}   a program change plays the motion scene with its number
     feral-cli trigger remove N                        remove trigger N (as trigger list numbers them)
     feral-cli admbox [MINX MINY MINZ MAXX MAXY MAXZ]  show or set the box ADM-OSC's -1 to 1 spans (metres)
+
+    Speaker layouts from presets (Dolby Atmos, ITU surround, Auro-3D, 22.2, rings, domes, a line):
+    feral-cli layout list                             every preset
+    feral-cli layout add PRESET [radius=M | box=W,D,H] [first=OUTPUT] [group=NAME | nogroup] [renderer=vbap] [nolfe] [dry]
+              rings, domes: [rings=12@0,8@30,1@90] [centre]    line: [count=N] [width=M] [distance=M] [height=M]
+                                                      add the speakers round the listener on free outputs, with an
+                                                      output group (LFE channels join the LFE group); dry only prints them
 
     Motion clips (moving sources along paths), their tempo and timecode:
     feral-cli motion                                  tracks, clips, scenes, tempo, the clock and what plays
