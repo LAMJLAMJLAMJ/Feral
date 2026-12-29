@@ -72,6 +72,50 @@ final class MonitorTests: XCTestCase {
         c.clearListen()
     }
 
+    func testSoloHearsItsOwnReverb() throws {
+        // Both inputs send to one room whose tail plays on output 0; only input 0 makes sound.
+        let core = RenderCore(sampleRate: 48_000)
+        let s = RenderState(inputs: 2, outputs: 4)
+        s.addGain(input: 0, output: 0, gain: 1)
+        s.addGain(input: 1, output: 1, gain: 1)
+        var room = RoomParams(sampleRate: 48_000)
+        room.decay = (1, 1, 1)
+        s.setRoom(0, room)
+        s.addRoomSend(input: 0, room: 0, gain: 1)
+        s.addRoomSend(input: 1, room: 0, gain: 1)
+        for line in 0..<Int(FERAL_ROOM_LINES) { s.addRoomOutput(room: 0, line: line, output: 0, gain: 0.25) }
+        try core.publish(s)
+        core.setMonitor(left: 2, right: 3, gain: 1, speakers: [MonitorSpeaker(output: 0, gain: 1, delay: 0, left: [1], right: [0])])
+        func listen(soloing input: Int) -> (out: [Float], left: [Float]) {
+            core.clearListen()
+            core.setListen(input: input, solo: true, pflLeft: 0, pflRight: 0)
+            var seed: UInt32 = 3
+            var out: [Float] = [], left: [Float] = []
+            for _ in 0..<200 {
+                let i = TestBuffers(channels: 2, frames: 48) { c, _ in
+                    seed = seed &* 1_664_525 &+ 1_013_904_223
+                    return c == 0 ? Float(seed >> 8) / Float(1 << 24) - 0.5 : 0
+                }
+                let o = TestBuffers(channels: 4, frames: 48)
+                render(core.pointer, i, o)
+                out += o[0]; left += o[2]
+                _ = core.collect()
+            }
+            return (out, left)
+        }
+        // Soloing the silent input: no tail from the other one.
+        let quiet = listen(soloing: 1)
+        XCTAssertLessThan(quiet.left.suffix(4800).map { $0 * $0 }.reduce(0, +), 1e-9)
+        // Soloing the playing one: its direct sound and its tail, as the speaker plays them, once
+        // the solo's own tail has built up (it starts empty when the solo starts).
+        let loud = listen(soloing: 0)
+        XCTAssertGreaterThan(loud.out.suffix(4800).map { $0 * $0 }.reduce(0, +), 1)
+        var worst: Float = 0
+        for t in (loud.left.count - 4800)..<loud.left.count { worst = max(worst, abs(loud.left[t] - loud.out[t - 64])) }
+        XCTAssertLessThan(worst, 0.02, "the solo's tail matches the room's once both have the same input")
+        core.clearListen()
+    }
+
     func testPFLIsStereoAndImmediate() throws {
         let c = try core([MonitorSpeaker(output: 0, gain: 1, delay: 0, left: [1], right: [1])])
         c.setListen(input: 0, solo: true, pflLeft: 1, pflRight: 0)

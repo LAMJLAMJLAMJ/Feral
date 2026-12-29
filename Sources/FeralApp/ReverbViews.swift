@@ -42,14 +42,21 @@ struct ReverbSection: View {
             }
             if r.room != nil {
                 LabeledContent("Reverb send") {
-                    LevelSlider(value: r.sendDB, range: -40...10, step: 0.5, unit: "dB") { v in set { $0.sendDB = v } }
+                    // In a multiple selection every source's send moves by the same amount.
+                    LevelSlider(value: r.sendDB, range: -40...10, step: 0.5, unit: "dB") { v in
+                        let d = v - r.sendDB
+                        set { $0.sendDB = min(max($0.sendDB + d, -40), 10) }
+                    }
                 }
                 .help("The source's send to the room's tail. Distance modelling lowers it half as much as the direct sound, so a farther source sounds wetter.")
                 Toggle("Early reflections", isOn: Binding(get: { r.early }, set: { on in set { $0.early = on } }))
                     .help("The room's walls reflecting this source: 16 reflections that move with it, panned over the room's speakers")
                 if r.early {
                     LabeledContent("Reflections") {
-                        LevelSlider(value: r.earlyDB, range: -40...10, step: 0.5, unit: "dB") { v in set { $0.earlyDB = v } }
+                        LevelSlider(value: r.earlyDB, range: -40...10, step: 0.5, unit: "dB") { v in
+                            let d = v - r.earlyDB
+                            set { $0.earlyDB = min(max($0.earlyDB + d, -40), 10) }
+                        }
                     }
                 }
             }
@@ -58,6 +65,8 @@ struct ReverbSection: View {
         } footer: {
             if state.show.rooms.isEmpty {
                 Text("Add a room in the sidebar's Rooms list first.")
+            } else if !also.isEmpty {
+                Text("Shows \(source.label)'s reverb. The levels move every selected source by the same amount; the room and the reflections switch set them all.")
             } else if state.stereoPartner(of: source.id) != nil {
                 Text("A stereo pair's two sides share their reverb settings.")
             }
@@ -100,6 +109,19 @@ struct RoomInspector: View {
                     Text("Room \(room.number)").font(.headline)
                     Text(room.name).foregroundStyle(.secondary)
                 }
+            }
+            Section {
+                ForEach(Room.Perceptual.allCases, id: \.self) { p in
+                    LabeledContent(p.title) {
+                        LevelSlider(value: room.perceptual(p), range: 0...100, step: 1, unit: "",
+                                    format: { String(format: "%.0f", $0) }) { v in set { $0 = $0.with(p, v) } }
+                    }
+                    .help(perceptualHelp(p))
+                }
+            } header: {
+                Text("How it sounds")
+            } footer: {
+                Text("Each moves the settings below it: size the room's dimensions, reverberance the decay, heaviness the lows, liveness the highs and the walls, presence the reflections' level, envelopment the tail's level.")
             }
             Section("Levels") {
                 LabeledContent("Tail") {
@@ -229,6 +251,17 @@ struct RoomInspector: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Its sources play into no room, also in snapshots.")
+        }
+    }
+
+    private func perceptualHelp(_ p: Room.Perceptual) -> String {
+        switch p {
+        case .size: return "How big the room sounds: its volume from 30 m³ to 300 000 m³, keeping its proportions"
+        case .reverberance: return "How long it rings: the mid decay from 0.2 to 12 s"
+        case .heaviness: return "How warm or boomy the tail is: the low decay from 0.5× to 2.5× the mids"
+        case .liveness: return "How bright and hard the room is: the high decay from 0.15× to 1.2× the mids, and harder walls"
+        case .presence: return "How present the room is around the sources: the early reflections' level from -24 to +6 dB"
+        case .envelopment: return "How much the tail surrounds you: its level from -30 to +6 dB"
         }
     }
 

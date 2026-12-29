@@ -179,6 +179,14 @@ final class ControlMapperTests: XCTestCase {
         }
         XCTAssertEqual(c, hall.with(.cathedral))
         XCTAssertThrowsError(try actions("/feral/room/2/decay", [.float(1)], s), "no room 2")
+        guard case .apply(.setRoom(let p))? = try actions("/feral/room/1/reverberance", [.float(50)], s).first else {
+            return XCTFail("a perceptual control sets the room")
+        }
+        XCTAssertEqual(p, hall.with(.reverberance, 50))
+        guard case .apply(.setRoom(let z))? = try actions("/feral/room/1/size", [.float(80)], s).first else {
+            return XCTFail("one size value is the perceptual size")
+        }
+        XCTAssertEqual(z.perceptual(.size), 80, accuracy: 0.01)
         XCTAssertThrowsError(try actions("/feral/room/1/preset", [.string("bathroom")], s))
         XCTAssertEqual(try actions("/feral/source/1/room", [.string("Hall")], s),
                        update(vox, SourceValues(reverb: SourceReverb(room: hall.id))))

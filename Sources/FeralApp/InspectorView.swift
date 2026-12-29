@@ -485,6 +485,7 @@ struct SnapshotInspector: View {
                     ForEach(FadeCurve.allCases, id: \.self) { Text(curveName($0)).tag($0) }
                 }
                 LabeledContent("Sources", value: "\(snapshot.sources.count)")
+                if !snapshot.rooms.isEmpty { LabeledContent("Rooms", value: "\(snapshot.rooms.count)") }
             }
             Section {
                 let stored = state.fields(of: snapshot)
@@ -634,6 +635,7 @@ func fieldName(_ f: SnapshotField) -> String {
     case .compressor: return "Compressor"
     case .distance: return "Distance modelling"
     case .reverb: return "Reverb (room, send, reflections)"
+    case .rooms: return "Rooms (decay, size, levels, walls, mute)"
     }
 }
 

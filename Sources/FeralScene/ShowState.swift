@@ -41,6 +41,8 @@ public enum Command: Codable, Equatable {
     case setRoom(room: Room)
     /// Removes a room; the sources that played into it play into none.
     case removeRoom(id: UUID)
+    /// Changes rooms' sound (a snapshot recall's fade); rooms that no longer exist are skipped.
+    case updateRooms(updates: [RoomValues])
 
     /// The sources whose values the command sets directly, so a fade running on them stops.
     public var touchedSources: [UUID] {
@@ -48,6 +50,15 @@ public enum Command: Codable, Equatable {
         case .updateSources(let updates): return updates.map(\.id)
         case .setSource(let source): return [source.id]
         case .removeSource(let id): return [id]
+        default: return []
+        }
+    }
+
+    /// The rooms whose settings the command sets directly, so a fade running on them stops.
+    public var touchedRooms: [UUID] {
+        switch self {
+        case .setRoom(let room): return [room.id]
+        case .removeRoom(let id): return [id]
         default: return []
         }
     }
@@ -68,6 +79,8 @@ public struct ShowState: Equatable {
         case none
         /// Only these sources' taps change.
         case sources([UUID])
+        /// Only rooms' settings changed (their sound, size or speakers): the renderer keeps its groups.
+        case rooms
         /// The layout changed: the renderer is rebuilt. `crossfade` asks for the slow group crossfade
         /// (groups, sends or renderers changed) rather than the one-buffer ramp (a speaker moved).
         case layout(crossfade: Bool)
@@ -315,8 +328,8 @@ public struct ShowState: Equatable {
             for s in room.speakers where speaker(s) == nil { throw ConfigError("room \(room.label) lists speaker \(s), which does not exist") }
             if let i = show.rooms.firstIndex(where: { $0.id == room.id }) {
                 show.rooms[i] = room
-                // A room's settings change smoothly in the core: no crossfade.
-                return .layout(crossfade: false)
+                // A room's settings change smoothly in the core: no rebuild, no crossfade.
+                return .rooms
             }
             guard show.rooms.count < Room.maxRooms else { throw ConfigError("a show has at most \(Room.maxRooms) rooms") }
             show.rooms.append(room)
@@ -330,8 +343,19 @@ public struct ShowState: Equatable {
                 for k in show.snapshots[n].sources.indices where show.snapshots[n].sources[k].values.reverb?.room == id {
                     show.snapshots[n].sources[k].values.reverb = .off
                 }
+                show.snapshots[n].rooms.removeAll { $0.id == id }
             }
             return .layout(crossfade: true)
+
+        case .updateRooms(let updates):
+            var changed = false
+            for u in updates {
+                guard let i = show.rooms.firstIndex(where: { $0.id == u.id }) else { continue }
+                let room = u.applied(to: show.rooms[i])
+                try room.check()
+                if room != show.rooms[i] { show.rooms[i] = room; changed = true }
+            }
+            return changed ? .rooms : .none
         }
     }
 
@@ -421,12 +445,21 @@ public struct ShowState: Equatable {
 
     /// The fields a snapshot stores (for any of its sources).
     public func fields(of snapshot: Snapshot) -> Set<SnapshotField> {
-        snapshot.sources.reduce(into: Set<SnapshotField>()) { $0.formUnion(SnapshotField.present(in: $1.values)) }
+        var f = snapshot.sources.reduce(into: Set<SnapshotField>()) { $0.formUnion(SnapshotField.present(in: $1.values)) }
+        if !snapshot.rooms.isEmpty { f.insert(.rooms) }
+        return f
     }
+
+    /// Every room's sound as it is now, for a snapshot.
+    public var roomValues: [RoomValues] { show.rooms.map(RoomValues.init) }
 
     /// A snapshot that stores one more field, taken from its sources as they are now, or one fewer.
     public func snapshot(_ snapshot: Snapshot, storing field: SnapshotField, _ on: Bool) -> Snapshot {
         var s = snapshot
+        if field == .rooms {
+            s.rooms = on ? roomValues : []
+            return s
+        }
         s.sources = s.sources.map { stored in
             var v = stored.values
             if let source = source(stored.id) { field.copy(from: values(of: source), into: &v, on) } else if !on { field.copy(from: v, into: &v, false) }
@@ -445,7 +478,8 @@ public struct ShowState: Equatable {
             for f in fields { f.copy(from: all, into: &v) }
             return SourceUpdate(id: s.id, values: v)
         }
-        return Snapshot(id: c.id, number: c.number, name: c.name, fadeSeconds: c.fadeSeconds, curve: c.curve, sources: stored)
+        return Snapshot(id: c.id, number: c.number, name: c.name, fadeSeconds: c.fadeSeconds, curve: c.curve, sources: stored,
+                        rooms: fields.contains(.rooms) ? roomValues : [])
     }
 
     // MARK: To and from the renderer's settings

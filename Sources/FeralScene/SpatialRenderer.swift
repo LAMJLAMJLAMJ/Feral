@@ -29,7 +29,7 @@ public final class SpatialRenderer {
     public private(set) var sources: [SourceConfig]
     public var positions: [Position] { sources.map(\.position) }
     private var taps: [[Tap]]
-    private let rooms: [RoomRender]
+    private var rooms: [RoomRender]
     /// The speakers by engine output (from 0).
     private let speakerByOutput: [Int: SpeakerConfig]
     /// Per source, what it plays into its room (none when it has no reverb).
@@ -65,11 +65,11 @@ public final class SpatialRenderer {
 
     /// A room's speakers and how reflections pan over them.
     private final class RoomRender {
-        let config: RoomConfig
+        var config: RoomConfig
         let outputs: [Int] // from 0
         let points: [feral_point]
         let vbap: OpaquePointer?
-        let filter: [Biquad]
+        var filter: [Biquad]
 
         init(_ config: RoomConfig, speakers: [SpeakerConfig], sampleRate: Double) {
             self.config = config
@@ -211,6 +211,22 @@ public final class SpatialRenderer {
         sources[index] = s
         taps[index] = computeTaps(source: index)
         reverbs[index] = computeReverb(source: index)
+    }
+
+    /// Replaces the rooms' settings (the same rooms, in the same order) and recomputes every source's
+    /// reverb. A room keeps its panning unless its speakers or listener changed.
+    public func update(rooms configs: [RoomConfig]) {
+        guard configs.count == rooms.count else { return }
+        for (k, c) in configs.enumerated() {
+            let old = rooms[k]
+            if c.speakers == old.config.speakers && c.listener == old.config.listener {
+                old.config = c
+                old.filter = c.wallFilter(sampleRate: sampleRate)
+            } else {
+                rooms[k] = RoomRender(c, speakers: config.speakers, sampleRate: sampleRate)
+            }
+        }
+        for i in sources.indices { reverbs[i] = computeReverb(source: i) }
     }
 
     /// The index in config.sources of the source on an input (from 1).
