@@ -606,6 +606,8 @@ public struct SystemLayer: Codable, Equatable {
     /// The listening point that sources' azimuth, elevation and distance are measured from, in the
     /// speakers' coordinates.
     public var listener: Listener
+    /// Where the audience is (areas on the plan), which Robin Plus groups time their speakers from.
+    public var audience: [AudienceArea]
 
     /// No listener: one at the speakers' centre in plan, at ear height (where VBAP panned from before
     /// there was a listener).
@@ -615,9 +617,10 @@ public struct SystemLayer: Codable, Equatable {
         self.listener = listener ?? Listener.centre(of: speakers)
         lfeMode = .equal
         lfeGainDB = 0
+        audience = []
     }
 
-    enum CodingKeys: String, CodingKey { case schema, speakers, lfeSpeakers, listener, lfeMode, lfeGainDB }
+    enum CodingKeys: String, CodingKey { case schema, speakers, lfeSpeakers, listener, lfeMode, lfeGainDB, audience }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -630,6 +633,7 @@ public struct SystemLayer: Codable, Equatable {
         listener = try c.decodeIfPresent(Listener.self, forKey: .listener) ?? Listener.centre(of: speakers)
         lfeMode = try c.decodeIfPresent(LFEMode.self, forKey: .lfeMode) ?? .equal
         lfeGainDB = try c.decodeIfPresent(Double.self, forKey: .lfeGainDB) ?? 0
+        audience = try c.decodeIfPresent([AudienceArea].self, forKey: .audience) ?? []
         schema = showSchema
     }
 }

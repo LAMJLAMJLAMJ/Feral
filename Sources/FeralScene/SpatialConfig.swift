@@ -143,6 +143,12 @@ public enum Renderer: String, Codable, Equatable, CaseIterable {
     /// faces, pans between the two neighbouring speakers on that line (stereo, LCR, a row of
     /// speakers) with a pan law. Sources past the ends stay in the end speaker.
     case pan
+    /// TiMax mode, version 1: level and delay per speaker from the source's position, as Delay, but
+    /// each speaker timed only as late as the audience areas' seats need (see feral_robin_plus_render).
+    case robinPlus = "robinplus"
+
+    /// Plays every speaker with a delay of its own (Delay and Robin Plus).
+    public var isDelayBased: Bool { self == .delay || self == .robinPlus }
 
     /// Pans by direction from a listening point (by default the listener).
     public var isDirectional: Bool { self == .vbap || self == .knn || self == .spcap }

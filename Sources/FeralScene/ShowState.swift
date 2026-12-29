@@ -23,6 +23,8 @@ public enum Command: Codable, Equatable {
     case setLFE(mode: LFEMode, gainDB: Double)
     /// Moves or turns the listening point that azimuth, elevation and distance are measured from.
     case setListener(listener: Listener)
+    /// Replaces the audience areas (Robin Plus groups time their speakers from them).
+    case setAudience(areas: [AudienceArea])
     /// Adds a source group, or replaces the one with the same id (members, gain, mute, name).
     case setSourceGroup(group: SourceGroup)
     case removeSourceGroup(id: UUID)
@@ -215,6 +217,13 @@ public struct ShowState: Equatable {
             system.listener = Listener(position: p, facing: Self.wrap(l.facing))
             // Panning by direction, spread and distance modelling all work from the listener.
             return .layout(crossfade: true)
+
+        case .setAudience(let areas):
+            for a in areas { try a.check() }
+            guard Set(areas.map(\.id)).count == areas.count else { throw ConfigError("two audience areas have the same id") }
+            system.audience = areas
+            // Only Robin Plus groups hear the audience; the others keep playing as they were.
+            return show.groups.contains { $0.renderer == .robinPlus } ? .layout(crossfade: true) : .none
 
         case .removeSourceGroup(let id):
             guard let i = show.sourceGroups.firstIndex(where: { $0.id == id }) else { throw ConfigError("no source group has id \(id)") }
@@ -644,6 +653,7 @@ public struct ShowState: Equatable {
         // the sources play nothing rather than fail the layout.
         c.sources = c.groups.isEmpty ? [] : show.sources.map(sourceConfig)
         c.rooms = roomConfigs()
+        c.audience = system.audience
         return c
     }
 

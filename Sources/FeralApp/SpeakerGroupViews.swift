@@ -11,6 +11,7 @@ extension Renderer {
         case .knn: return "KNN"
         case .spcap: return "SPCAP"
         case .pan: return "Pan (stereo, LCR)"
+        case .robinPlus: return "Robin Plus (TiMax)"
         }
     }
 
@@ -22,6 +23,7 @@ extension Renderer {
         case .knn: return "As few speakers as possible: only the K nearest play, fading out over the spread. On a speaker with spread 0, only that one plays."
         case .spcap: return "A cardioid over every speaker, turned down where speakers are crowded. Smooth, for irregular layouts; uses many speakers."
         case .pan: return "A console pan pot: the source's position across the stage, left to right as the listener faces, pans between the two neighbouring speakers with a pan law. For stereo, LCR and rows of speakers; past the ends a source stays in the end speaker."
+        case .robinPlus: return "TiMax mode: a level and delay matrix worked out live from the source's position, with no image definitions. Levels as Delay; each speaker's delay is only as long as the audience areas need, so no seat hears a speaker before the source. With no audience areas it plays as Delay."
         }
     }
 }
@@ -179,13 +181,16 @@ struct OutputGroupInspector: View {
                 Text(group.renderer.explanation)
             }
             Section(group.renderer.title) { settings }
+            if group.renderer == .robinPlus {
+                AudienceAreasSection(model: model, areas: state.system.audience)
+            }
             Section {
                 ForEach(state.system.speakers.sorted { $0.number < $1.number }) { s in speakerRow(s) }
             } header: {
                 Text("Speakers")
             } footer: {
                 Text("The number beside a speaker is its trim in this group (drag, double-click for 0 dB). "
-                     + "A speaker can be in one Delay group only, and in any number of others.")
+                     + "A speaker can be in one Delay or Robin Plus group only, and in any number of others.")
             }
             Section {
                 Button("Delete group", role: .destructive) { deleting = true }
@@ -208,7 +213,7 @@ struct OutputGroupInspector: View {
     @ViewBuilder
     private var settings: some View {
         switch group.renderer {
-        case .delay:
+        case .delay, .robinPlus:
             flatPicker
             LabeledContent("Precedence") {
                 LevelSlider(value: group.precedenceMS, range: 0...50, step: 0.5, unit: "ms") { v in set { $0.precedenceMS = v } }
@@ -342,6 +347,89 @@ struct OutputGroupInspector: View {
         var g = group
         change(&g)
         if g != group { model.apply(.setGroup(group: g)) }
+    }
+}
+/// The show's audience areas, which every Robin Plus group times its speakers from: each a polygon of
+/// corners on the plan, with ear height at each corner.
+struct AudienceAreasSection: View {
+    @ObservedObject var model: EngineModel
+    let areas: [AudienceArea]
+
+    var body: some View {
+        Section {
+            if areas.isEmpty {
+                Text("No audience areas: Robin Plus plays as Delay until you add one.").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(Array(areas.enumerated()), id: \.element.id) { i, area in
+                DisclosureGroup {
+                    NameField(name: area.name) { n in change(i) { $0.name = n } }
+                    ForEach(Array(area.corners.enumerated()), id: \.offset) { k, p in
+                        HStack(spacing: 4) {
+                            Text("\(k + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 16)
+                            NumberField(title: "x", value: p.x) { v in change(i) { $0.corners[k].x = v } }
+                            NumberField(title: "y", value: p.y) { v in change(i) { $0.corners[k].y = v } }
+                            NumberField(title: "ear", value: p.z) { v in change(i) { $0.corners[k].z = v } }
+                            Button { change(i) { $0.corners.remove(at: k) } } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless).disabled(area.corners.count <= 3)
+                                .help("Remove this corner")
+                        }
+                    }
+                    HStack {
+                        Button("Add corner") {
+                            change(i) { a in
+                                // Halfway along the edge back to the first corner.
+                                let p = a.corners[a.corners.count - 1], q = a.corners[0]
+                                a.corners.append(Position((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2))
+                            }
+                        }
+                        Spacer()
+                        Button("Delete area", role: .destructive) {
+                            var list = areas
+                            list.remove(at: i)
+                            model.apply(.setAudience(areas: list))
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text(area.name)
+                        Spacer()
+                        Text(String(format: "%.0f m², %d corners", area.area, area.corners.count)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Button("Add audience area") {
+                // A block in front of the stage, 20 m wide and 15 m deep, at seated ear height.
+                let n = areas.count + 1
+                let a = AudienceArea.rectangle(name: "Audience \(n)", x0: -10, x1: 10, y0: 3, y1: 18)
+                model.apply(.setAudience(areas: areas + [a]))
+            }
+        } header: {
+            Text("Audience areas")
+        } footer: {
+            Text("Corners in metres, in order round the area; \"ear\" is ear height at that corner (higher at the back for raked seating). "
+                 + "Shared by every Robin Plus group, and drawn on the plan.")
+        }
+    }
+
+    private func change(_ i: Int, _ edit: (inout AudienceArea) -> Void) {
+        var list = areas
+        edit(&list[i])
+        guard list != areas else { return }
+        model.apply(.setAudience(areas: list))
+    }
+}
+
+/// A name that is sent when typing ends (return or leaving the field).
+private struct NameField: View {
+    let name: String
+    let set: (String) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        TextField("Name", text: $text)
+            .onSubmit { if !text.isEmpty && text != name { set(text) } }
+            .onAppear { text = name }
+            .onChange(of: name) { _, n in text = n }
     }
 }
 #endif

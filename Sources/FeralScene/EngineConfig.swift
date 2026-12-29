@@ -79,6 +79,8 @@ public struct EngineConfig: Codable, Equatable {
     public var renderThreads: Int?
     /// The binaural monitor for headphones (see MonitorSettings); none is off.
     public var monitor: MonitorSettings?
+    /// Where the audience is, for Robin Plus groups.
+    public var audience: [AudienceArea] = []
     /// The reverb's rooms (set from the show; not in engine.json).
     public var rooms: [RoomConfig] = []
 
@@ -129,7 +131,7 @@ public struct EngineConfig: Codable, Equatable {
         case device, sampleRate, bufferFrames, inputs, outputs, firstInputChannel, firstOutputChannel, inputPatch, outputPatch, routes,
              refuseAggregateDevices, testSignal, testSignalDB, testSignalHz, speakers, groups, sources, lfeOutputs,
              airTemperatureC, delayGlidePercent, delayJumpMS, delayCrossfadeMS, groupCrossfadeMS, testMotion, show,
-             controlAddress, controlPort, oscAddress, oscPort, midi, midiInputs, renderThreads, monitor
+             controlAddress, controlPort, oscAddress, oscPort, midi, midiInputs, renderThreads, monitor, audience
     }
 
     /// Every key is optional in the file; missing ones take the defaults above.
@@ -169,6 +171,7 @@ public struct EngineConfig: Codable, Equatable {
         midiInputs = try c.decodeIfPresent([String].self, forKey: .midiInputs)
         renderThreads = try c.decodeIfPresent(Int.self, forKey: .renderThreads)
         monitor = try c.decodeIfPresent(MonitorSettings.self, forKey: .monitor)
+        audience = try c.decodeIfPresent([AudienceArea].self, forKey: .audience) ?? []
     }
 
     /// True when sources are rendered to speaker groups, rather than only the fixed routing played.
@@ -278,6 +281,7 @@ public struct EngineConfig: Codable, Equatable {
         if let n = renderThreads, !(0...32).contains(n) { throw ConfigError("renderThreads must be from 0 to 32") }
         try monitor?.check(outputChannels: outputChannels)
         guard (-30...50).contains(airTemperatureC) else { throw ConfigError("airTemperatureC must be from -30 to 50") }
+        for a in audience { try a.check() }
 
         var speakerOutputs = Set<Int>()
         for s in speakers {
@@ -303,11 +307,11 @@ public struct EngineConfig: Codable, Equatable {
             for key in g.weightsDB.keys where Int(key).map({ !outs.contains($0) }) ?? true {
                 throw ConfigError("group \(g.name): weightsDB names output \(key), which is not in the group")
             }
-            if g.renderer == .delay {
-                // A speaker in two Delay groups would get two delays for one source.
+            if g.renderer.isDelayBased {
+                // A speaker in two Delay (or Robin Plus) groups would get two delays for one source.
                 for o in outs {
                     if let other = delaySpeakers[o] {
-                        throw ConfigError("output \(o) is in two Delay groups (\(other) and \(g.name)); a speaker can be in one only")
+                        throw ConfigError("output \(o) is in two delay-based groups (\(other) and \(g.name)); a speaker can be in one only")
                     }
                     delaySpeakers[o] = g.name
                 }

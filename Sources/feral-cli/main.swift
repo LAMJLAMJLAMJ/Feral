@@ -279,6 +279,9 @@ case "ltc-wav":
 case "layout":
     runLayoutCommand(files)
 
+case "audience":
+    runAudienceCommand(files)
+
 case "motion":
     #if canImport(Network)
     runMotionCommand(files)
@@ -341,6 +344,13 @@ default:
               rings, domes: [rings=12@0,8@30,1@90] [centre]    line: [count=N] [width=M] [distance=M] [height=M]
                                                       add the speakers round the listener on free outputs, with an
                                                       output group (LFE channels join the LFE group); dry only prints them
+
+    Audience areas (Robin Plus groups time their speakers from them):
+    feral-cli audience                                list the areas and the Robin Plus groups
+    feral-cli audience add X0 X1 Y0 Y1 [ear=H] [back=H] [name=NAME]
+                                                      add a rectangle in metres, ear height H (default 1.2),
+                                                      rising to back=H at Y1 for raked seating
+    feral-cli audience remove N | clear               remove area N, or all of them
 
     Motion clips (moving sources along paths), their tempo and timecode:
     feral-cli motion                                  tracks, clips, scenes, tempo, the clock and what plays

@@ -109,8 +109,10 @@ public final class SpatialRenderer {
         let pan: feral_pan_params
         /// What spread turns sources around: the group's reference, else the speakers' centre.
         let centre: Position
+        /// Robin Plus: the seats over every audience area.
+        let seats: [feral_point]
 
-        init(_ config: GroupConfig, speakers: [SpeakerConfig], outputs: [Int]) throws {
+        init(_ config: GroupConfig, speakers: [SpeakerConfig], outputs: [Int], audience: [AudienceArea]) throws {
             let points = speakers.map { $0.position.c }
             self.config = config
             self.outputs = outputs
@@ -128,6 +130,7 @@ public final class SpatialRenderer {
                 vbap = nil
             }
             centre = config.reference ?? Group.defaultReference(speakers)
+            seats = config.renderer == .robinPlus ? audience.flatMap { $0.seats() }.map(\.c) : []
             pan = feral_pan_params(reference: (config.reference ?? Group.defaultReference(speakers)).c,
                                    planar: config.dimensions == 2 ? 1 : 0, rolloff: config.rolloff,
                                    reference_distance: config.referenceDistance ?? 0, neighbours: Int32(max(1, config.neighbours)),
@@ -144,6 +147,9 @@ public final class SpatialRenderer {
 
         var summary: String {
             var s = "\(config.name): \(config.renderer.rawValue), \(outputs.count) speaker(s)"
+            if config.renderer == .robinPlus {
+                s += seats.isEmpty ? ", no audience areas (plays as Delay)" : ", timed from \(seats.count) seat(s)"
+            }
             if let vbap {
                 s += ", \(feral_vbap_dimensions(vbap))D, \(feral_vbap_regions(vbap)) "
                     + (feral_vbap_dimensions(vbap) == 2 ? "pair(s)" : "triangle(s)")
@@ -168,7 +174,7 @@ public final class SpatialRenderer {
                 }
                 return s
             }
-            return try Group(g, speakers: speakers, outputs: outs.map { $0 - 1 })
+            return try Group(g, speakers: speakers, outputs: outs.map { $0 - 1 }, audience: config.audience)
         }
         lfeOutputs = try config.lfeOutputs.map { try Routing.channelList($0, limit: config.outputs, side: "output").map { $0 - 1 } } ?? []
         routing = try config.routes.isEmpty ? nil : Routing(routes: config.routes, inputs: config.inputs, outputs: config.outputs)
@@ -386,7 +392,7 @@ public final class SpatialRenderer {
             }
             // Below -120 dB a feed is rounding left over from VBAP, not a speaker that plays.
             for k in 0..<n where abs(gains[k]) > 1e-6 {
-                result.append(Tap(output: g.outputs[k], group: g.config.name, delayed: g.config.renderer == .delay,
+                result.append(Tap(output: g.outputs[k], group: g.config.name, delayed: g.config.renderer.isDelayBased,
                                   gain: gains[k] * Float(scale), delay: delays[k]))
             }
         }
@@ -410,6 +416,13 @@ public final class SpatialRenderer {
                 reference_distance: g.config.referenceDistance ?? 0, distance_offset: g.config.distanceOffset ?? -1,
                 planar: g.config.dimensions == 2 ? 1 : 0)
             feral_delay_render(g.points, g.weights, Int32(n), p, &params, &gains, &delays)
+        case .robinPlus:
+            var params = feral_delay_params(
+                speed_of_sound: feral_speed_of_sound(config.airTemperatureC),
+                precedence: g.config.precedenceMS / 1000, rolloff: g.config.rolloff,
+                reference_distance: g.config.referenceDistance ?? 0, distance_offset: g.config.distanceOffset ?? -1,
+                planar: g.config.dimensions == 2 ? 1 : 0)
+            feral_robin_plus_render(g.points, g.weights, Int32(n), p, &params, g.seats, Int32(g.seats.count), &gains, &delays)
         case .dbap:
             feral_dbap_render(g.points, g.weights, Int32(n), p, g.config.blur, g.config.rolloffDB,
                               g.config.dimensions == 2 ? 1 : 0, &gains)

@@ -43,6 +43,27 @@ double feral_speed_of_sound(double celsius);
 void feral_delay_render(const feral_point *speakers, const double *weights, int count, feral_point source,
                         const feral_delay_params *params, float *gains, double *delays);
 
+// ----- Robin Plus (TiMax mode) --------------------------------------------------------------------
+//
+// The Delay renderer's delays are the safe worst case: every speaker waits for its whole distance
+// from the source, which is what it takes for a seat right behind the speaker, on the line from the
+// source. Robin Plus knows where the audience is (seats: points sampled over the audience areas)
+// and gives each speaker the least delay that still keeps it from arriving before the source's own
+// wavefront at any seat:
+//
+//   D_k     = max over seats a of ( |p_s - a| - |p_k - a| )      (never more than |p_s - p_k|)
+//   delay_k = max(0, D_k - D_0) / c + tau_0,     D_0 = min_k D_k unless distance_offset is set
+//   gain_k  = as the Delay renderer (from |p_s - p_k|)
+//
+// So at every seat the speakers arrive at, or after, the source's wavefront plus tau_0, and at least
+// one speaker arrives right then; with no seats it is the Delay renderer exactly.
+
+/// Writes count gains and delays (in seconds), as feral_delay_render, with the delays from the
+/// seats. weights may be null (all 1). With seat_count 0 (or seats null) it is feral_delay_render.
+void feral_robin_plus_render(const feral_point *speakers, const double *weights, int count, feral_point source,
+                             const feral_delay_params *params, const feral_point *seats, int seat_count,
+                             float *gains, double *delays);
+
 // ----- DBAP ---------------------------------------------------------------------------------------
 //
 //   g_k = w_k / (|p_s - p_k|^2 + r_s^2) ^ (a / 2),  sum of g_k^2 = 1,  a = R / (20 log10 2)

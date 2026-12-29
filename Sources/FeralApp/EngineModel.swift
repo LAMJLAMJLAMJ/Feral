@@ -272,7 +272,7 @@ final class EngineModel: ObservableObject {
         let n = state.nextGroupNumber
         var name = "Group \(n)", k = 2
         while state.show.groups.contains(where: { $0.name == name }) { name = "Group \(n) (\(k))"; k += 1 }
-        let inDelay = state.show.groups.contains { $0.renderer == .delay && !Set($0.speakers).isDisjoint(with: speakers) }
+        let inDelay = state.show.groups.contains { $0.renderer.isDelayBased && !Set($0.speakers).isDisjoint(with: speakers) }
         let group = SpeakerGroup(number: n, name: name, renderer: inDelay ? .vbap : .delay, speakers: sortedSpeakers(speakers))
         apply(.setGroup(group: group))
         return group.id

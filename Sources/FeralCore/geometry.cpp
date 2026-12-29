@@ -222,6 +222,35 @@ void feral_delay_render(const feral_point *speakers, const double *weights, int 
     }
 }
 
+void feral_robin_plus_render(const feral_point *speakers, const double *weights, int count, feral_point source,
+                             const feral_delay_params *params, const feral_point *seats, int seat_count,
+                             float *gains, double *delays) {
+    // The levels (and, with no audience, the delays too) are the Delay renderer's.
+    feral_delay_render(speakers, weights, count, source, params, gains, delays);
+    if (count <= 0 || !seats || seat_count <= 0) return;
+    auto flat = [&](V3 v) { if (params->planar) v.z = 0; return v; };
+    const V3 s = flat(v3(source));
+    std::vector<V3> seat(seat_count);
+    std::vector<double> fromSource(seat_count);
+    for (int a = 0; a < seat_count; ++a) {
+        seat[a] = flat(v3(seats[a]));
+        fromSource[a] = length(seat[a] - s);
+    }
+    std::vector<double> lead(count);
+    double least = 1e300;
+    for (int k = 0; k < count; ++k) {
+        const V3 p = flat(v3(speakers[k]));
+        double most = -1e300;
+        for (int a = 0; a < seat_count; ++a) most = std::max(most, fromSource[a] - length(seat[a] - p));
+        // The triangle inequality bounds it by the speaker's distance from the source; rounding aside.
+        lead[k] = std::min(most, length(p - s));
+        least = std::min(least, lead[k]);
+    }
+    const double c = params->speed_of_sound > 0 ? params->speed_of_sound : feral_speed_of_sound(20);
+    const double d0 = params->distance_offset < 0 ? least : params->distance_offset;
+    for (int k = 0; k < count; ++k) delays[k] = std::max(0.0, lead[k] - d0) / c + params->precedence;
+}
+
 void feral_dbap_render(const feral_point *speakers, const double *weights, int count, feral_point source,
                        double blur, double rolloff_db, int planar, float *gains) {
     if (count <= 0) return;
