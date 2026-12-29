@@ -37,6 +37,8 @@ final class MeterStore: ObservableObject {
     @Published private(set) var reductions: [Float] = []
     /// The same per multiband band (low, mid, high).
     @Published private(set) var bandReductions: [[Float]] = []
+    /// Each input gate's gain reduction in dB, held and falling back the same way.
+    @Published private(set) var gateReductions: [Float] = []
 
     func update(_ frame: MeterFrame) {
         let now = Date()
@@ -62,6 +64,13 @@ final class MeterStore: ObservableObject {
         } else if !bandReductions.isEmpty {
             bandReductions = []
         }
+        if let r = frame.gateReduction {
+            gateReductions = r.enumerated().map { i, db in
+                max(db, (gateReductions.indices.contains(i) ? gateReductions[i] : 0) - Self.fallPerFrame * 4)
+            }
+        } else if !gateReductions.isEmpty {
+            gateReductions = []
+        }
         if !live { live = true }
     }
 
@@ -71,6 +80,7 @@ final class MeterStore: ObservableObject {
         load = 0
         reductions = []
         bandReductions = []
+        gateReductions = []
         live = false
     }
 
@@ -100,6 +110,12 @@ final class MeterStore: ObservableObject {
     func reduction(input n: Int) -> Float? {
         guard live else { return nil }
         return reductions.indices.contains(n - 1) ? reductions[n - 1] : 0
+    }
+
+    /// Engine input n's (from 1) gate gain reduction in dB; none while no meters arrive.
+    func gateReduction(input n: Int) -> Float? {
+        guard live else { return nil }
+        return gateReductions.indices.contains(n - 1) ? gateReductions[n - 1] : 0
     }
 
     /// Engine input n's multiband gain reduction per band in dB; none while no meters arrive.

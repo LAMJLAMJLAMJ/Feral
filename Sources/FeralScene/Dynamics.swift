@@ -188,6 +188,81 @@ public struct Compressor: Codable, Equatable {
     }
 }
 
+/// A source's gate or expander, after trim and before the EQ, as on a console channel. A gate opens
+/// when the key reaches the threshold and closes, once the hold is over, when it falls `hysteresisDB`
+/// below it; closed, it takes the level down by `rangeDB`. An expander instead takes the level down
+/// smoothly below the threshold, `ratio` dB for every dB the key falls (1:2 is gentle), down to the
+/// range. The key can be filtered (the sound is not) so a kick drum's gate ignores the hi-hat. A
+/// stereo pair's two sides open and close together. Off passes the input through untouched.
+public struct SourceGate: Codable, Equatable {
+    public enum Mode: String, Codable, CaseIterable { case gate, expander }
+
+    public var on: Bool
+    public var mode: Mode
+    public var thresholdDB: Double
+    /// How far down it takes the level when closed (0 to 80 dB).
+    public var rangeDB: Double
+    /// Expander only: dB out per dB in below the threshold (1.1 to 10).
+    public var ratio: Double
+    /// How fast it opens (0.01 to 100 ms), holds open after the key drops (0 to 2000 ms), and closes
+    /// (time to go through the whole range, 5 to 4000 ms).
+    public var attackMS: Double
+    public var holdMS: Double
+    public var releaseMS: Double
+    /// Gate only: it closes this far below the threshold (0 to 20 dB), so it does not chatter.
+    public var hysteresisDB: Double
+    /// Key filter: a high-pass and a low-pass on what the gate listens to (none: off).
+    public var keyHighPassHz: Double?
+    public var keyLowPassHz: Double?
+
+    public init(on: Bool = false, mode: Mode = .gate, thresholdDB: Double = -40, rangeDB: Double = 40, ratio: Double = 2,
+                attackMS: Double = 0.5, holdMS: Double = 50, releaseMS: Double = 200, hysteresisDB: Double = 4,
+                keyHighPassHz: Double? = nil, keyLowPassHz: Double? = nil) {
+        self.on = on; self.mode = mode; self.thresholdDB = thresholdDB; self.rangeDB = rangeDB; self.ratio = ratio
+        self.attackMS = attackMS; self.holdMS = holdMS; self.releaseMS = releaseMS; self.hysteresisDB = hysteresisDB
+        self.keyHighPassHz = keyHighPassHz; self.keyLowPassHz = keyLowPassHz
+    }
+
+    public static let off = SourceGate()
+
+    enum CodingKeys: String, CodingKey {
+        case on, mode, thresholdDB, rangeDB, ratio, attackMS, holdMS, releaseMS, hysteresisDB, keyHighPassHz, keyLowPassHz
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = SourceGate()
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? d.on
+        mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? d.mode
+        thresholdDB = try c.decodeIfPresent(Double.self, forKey: .thresholdDB) ?? d.thresholdDB
+        rangeDB = try c.decodeIfPresent(Double.self, forKey: .rangeDB) ?? d.rangeDB
+        ratio = try c.decodeIfPresent(Double.self, forKey: .ratio) ?? d.ratio
+        attackMS = try c.decodeIfPresent(Double.self, forKey: .attackMS) ?? d.attackMS
+        holdMS = try c.decodeIfPresent(Double.self, forKey: .holdMS) ?? d.holdMS
+        releaseMS = try c.decodeIfPresent(Double.self, forKey: .releaseMS) ?? d.releaseMS
+        hysteresisDB = try c.decodeIfPresent(Double.self, forKey: .hysteresisDB) ?? d.hysteresisDB
+        keyHighPassHz = try c.decodeIfPresent(Double.self, forKey: .keyHighPassHz)
+        keyLowPassHz = try c.decodeIfPresent(Double.self, forKey: .keyLowPassHz)
+    }
+
+    /// Whether it changes the sound at all.
+    public var isActive: Bool { on && rangeDB > 0.01 && (mode == .gate || ratio > 1) }
+
+    public func check(_ who: String) throws {
+        func within(_ v: Double, _ r: ClosedRange<Double>) -> Bool { v.isFinite && r.contains(v) }
+        guard within(thresholdDB, -90...0) else { throw ConfigError("\(who): gate threshold must be from -90 to 0 dB") }
+        guard within(rangeDB, 0...80) else { throw ConfigError("\(who): gate range must be from 0 to 80 dB") }
+        guard within(ratio, 1...10) else { throw ConfigError("\(who): expander ratio must be from 1 to 10") }
+        guard within(attackMS, 0.01...100) else { throw ConfigError("\(who): gate attack must be from 0.01 to 100 ms") }
+        guard within(holdMS, 0...2000) else { throw ConfigError("\(who): gate hold must be from 0 to 2000 ms") }
+        guard within(releaseMS, 5...4000) else { throw ConfigError("\(who): gate release must be from 5 to 4000 ms") }
+        guard within(hysteresisDB, 0...20) else { throw ConfigError("\(who): gate hysteresis must be from 0 to 20 dB") }
+        for hz in [keyHighPassHz, keyLowPassHz].compactMap({ $0 }) {
+            guard within(hz, 20...20_000) else { throw ConfigError("\(who): gate key filters must be from 20 Hz to 20 kHz") }
+        }
+    }
+}
+
 /// One input's processing in the render core (see feral_input_params): EQ, then a compressor.
 public struct InputParams: Equatable {
     public static let bands = Int(FERAL_INPUT_EQ_BANDS)
@@ -210,6 +285,17 @@ public struct InputParams: Equatable {
     public var multiband = false
     public var crossover: [Biquad] = []
     public var bands: [Band] = []
+    /// The gate (see feral_input_params): open and close levels (linear; 0 off), the floor, the
+    /// expander's exponent (0 a gate), the per-sample attack step and release factor, the hold in
+    /// samples and the key filter.
+    public var gateOpen: Float = 0
+    public var gateClose: Float = 0
+    public var gateFloor: Float = 0
+    public var gateRatio: Float = 0
+    public var gateAttack: Float = 1
+    public var gateRelease: Float = 0
+    public var gateHold: Float = 0
+    public var gateKey: [Biquad] = []
 
     /// One multiband band: linear threshold (0 off), ratio, per-sample follower factors, linear gain.
     public struct Band: Equatable {
@@ -223,7 +309,20 @@ public struct InputParams: Equatable {
     /// A source's EQ and compressor at a sample rate; `link` is the stereo partner's input from 0.
     /// `airDB` (below 0) is air absorption, a high shelf after the EQ's own sections.
     public init(eq: SourceEQ?, compressor: Compressor?, link: Int?, sampleRate: Double, trimDB: Double = 0,
-                invert: Bool = false, delayMS: Double = 0, airDB: Double = 0) {
+                invert: Bool = false, delayMS: Double = 0, airDB: Double = 0, gate: SourceGate? = nil) {
+        if let g = gate, g.isActive {
+            let open = pow(10, g.thresholdDB / 20)
+            gateOpen = Float(open)
+            gateClose = Float(g.mode == .gate ? open * pow(10, -g.hysteresisDB / 20) : open)
+            let floor = pow(10, -g.rangeDB / 20)
+            gateFloor = Float(floor)
+            gateRatio = g.mode == .expander ? Float(g.ratio - 1) : 0
+            gateAttack = Float(min(1, 1 / max(g.attackMS / 1000 * sampleRate, 1)))
+            gateRelease = Float(pow(floor, 1 / max(g.releaseMS / 1000 * sampleRate, 1)))
+            gateHold = Float(g.holdMS / 1000 * sampleRate)
+            gateKey = [g.keyHighPassHz.map { Biquad(EQBand(.highPass, hz: $0), sampleRate: sampleRate) } ?? .flat,
+                       g.keyLowPassHz.map { Biquad(EQBand(.lowPass, hz: $0), sampleRate: sampleRate) } ?? .flat]
+        }
         delay = Float(max(delayMS, 0) / 1000 * sampleRate)
         trim = Float(pow(10, trimDB / 20)) * (invert ? -1 : 1)
         self.eq = (eq?.bands ?? []).prefix(Self.bands - 1).map { Biquad($0, sampleRate: sampleRate) }
@@ -255,7 +354,7 @@ public struct InputParams: Equatable {
     }
 
     public var isPlain: Bool {
-        eq.allSatisfy { $0 == .flat } && threshold == 0 && makeup == 1 && !multiband && delay == 0 && trim == 1
+        eq.allSatisfy { $0 == .flat } && threshold == 0 && makeup == 1 && !multiband && delay == 0 && trim == 1 && gateOpen == 0
     }
 
     var cValue: feral_input_params {
@@ -275,6 +374,19 @@ public struct InputParams: Equatable {
         p.delay = delay
         p.trim = trim
         p.multiband = multiband ? 1 : 0
+        p.gate_open = gateOpen
+        p.gate_close = gateClose
+        p.gate_floor = gateFloor
+        p.gate_ratio = gateRatio
+        p.gate_attack = gateAttack
+        p.gate_release = gateRelease
+        p.gate_hold = gateHold
+        withUnsafeMutableBytes(of: &p.gate_key) { raw in
+            let sections = raw.bindMemory(to: feral_biquad.self)
+            for (i, b) in gateKey.prefix(Int(FERAL_GATE_KEY_SECTIONS)).enumerated() {
+                sections[i] = feral_biquad(b0: b.b0, b1: b.b1, b2: b.b2, a1: b.a1, a2: b.a2)
+            }
+        }
         withUnsafeMutableBytes(of: &p.crossover) { raw in
             let sections = raw.bindMemory(to: feral_biquad.self)
             for (i, b) in crossover.prefix(Int(FERAL_CROSSOVER_SECTIONS)).enumerated() {

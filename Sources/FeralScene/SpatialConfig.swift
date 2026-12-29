@@ -258,6 +258,8 @@ public struct SourceConfig: Codable, Equatable {
     public var lfeDB: Double?
     public var eq: SourceEQ?
     public var compressor: Compressor?
+    /// The gate or expander, before the EQ.
+    public var gate: SourceGate?
     /// Input trim (dB), polarity and delay (ms), before the EQ.
     public var trimDB: Double?
     public var invert: Bool?
@@ -280,7 +282,7 @@ public struct SourceConfig: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case input, name, position, gainDB, mute, width, groups, lfeDB, eq, compressor, trimDB, invert, delayMS, link, airDB
+        case input, name, position, gainDB, mute, width, groups, lfeDB, eq, compressor, trimDB, invert, delayMS, link, airDB, gate
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,6 +307,7 @@ public struct SourceConfig: Codable, Equatable {
         delayMS = try c.decodeIfPresent(Double.self, forKey: .delayMS)
         link = try c.decodeIfPresent(Int.self, forKey: .link)
         airDB = try c.decodeIfPresent(Double.self, forKey: .airDB)
+        gate = try c.decodeIfPresent(SourceGate.self, forKey: .gate)
     }
 
     /// "Vox (input 1)" or "input 1".

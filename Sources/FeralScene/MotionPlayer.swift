@@ -438,6 +438,23 @@ public struct MotionPlayer {
         return m.timecodeTriggers.filter { $0.enabled && $0.seconds > from && $0.seconds <= to }.sorted { $0.seconds < $1.seconds }
     }
 
+    /// Chase: what to do when the clock jumps to `at`. The last enabled trigger at or before it that
+    /// recalls a snapshot or GOes a named cue, as a recall of that snapshot with no fade (a cue with
+    /// no snapshot, and any other trigger, is passed over). None when nothing comes before it.
+    public static func chase(_ state: ShowState, at t: Double) -> (trigger: TimecodeTrigger, snapshot: Snapshot)? {
+        for trig in state.show.motion.timecodeTriggers.filter({ $0.enabled && $0.seconds <= t }).sorted(by: { $0.seconds > $1.seconds }) {
+            switch trig.action {
+            case .recall(let which, _):
+                if let s = state.snapshot(matching: which) { return (trig, s) }
+            case .go(let which?):
+                if let id = state.cue(matching: which)?.snapshot, let s = state.snapshot(id) { return (trig, s) }
+            default:
+                continue
+            }
+        }
+        return nil
+    }
+
     // MARK: - Status
 
     public func status(state: ShowState, clock: Double) -> [MotionClipStatus] {
@@ -592,5 +609,35 @@ extension MotionClip {
             return Position(x, y, 0)
         }
         shape = .path
+    }
+}
+
+extension ShowState {
+    /// The timecode triggers that recall this snapshot (by number, name or id).
+    public func timecodeTriggers(recalling snapshot: Snapshot) -> [TimecodeTrigger] {
+        show.motion.timecodeTriggers.filter { t in
+            if case .recall(let which, _) = t.action { return self.snapshot(matching: which)?.id == snapshot.id }
+            return false
+        }.sorted { $0.seconds < $1.seconds }
+    }
+
+    /// The timecode triggers that GO this cue (by number or id).
+    public func timecodeTriggers(going cue: Cue) -> [TimecodeTrigger] {
+        show.motion.timecodeTriggers.filter { t in
+            if case .go(let which?) = t.action { return self.cue(matching: which)?.id == cue.id }
+            return false
+        }.sorted { $0.seconds < $1.seconds }
+    }
+}
+
+extension ShowState {
+    /// A trigger action in words, with cues and snapshots named as the show has them now.
+    public func describe(_ action: TriggerAction) -> String {
+        switch action {
+        case .go(let which?): return "GO cue " + (cue(matching: which)?.label ?? which)
+        case .recall(let which, let f):
+            return "recall snapshot " + (snapshot(matching: which)?.label ?? which) + (f.map { " over \($0) s" } ?? "")
+        default: return action.description
+        }
     }
 }

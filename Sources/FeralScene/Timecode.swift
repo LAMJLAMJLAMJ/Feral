@@ -44,7 +44,21 @@ public struct Timecode: Equatable, CustomStringConvertible {
         String(format: "%02d:%02d:%02d%@%02d", hours, minutes, seconds, dropFrame ? ";" : ":", frames)
     }
 
-    /// Seconds for "HH:MM:SS:FF" (at `fps`), "HH:MM:SS.s", "MM:SS" or plain seconds.
+    /// Whether a frame rate is 29.97 drop frame.
+    public static func isDropFrame(_ fps: Double) -> Bool { abs(fps - 29.97) < 0.01 }
+
+    /// "HH:MM:SS:FF" for a time in seconds at a frame rate (29.97 is drop frame, written HH:MM:SS;FF).
+    public static func label(_ seconds: Double, fps: Double) -> String {
+        guard isDropFrame(fps) else { return Timecode(seconds: seconds, fps: fps).description }
+        // Count real frames, then put back the frame numbers drop frame skips: two a minute, except
+        // every tenth minute (17982 frames in ten minutes, 1798 in a minute after the first).
+        var n = Int((max(0, seconds) * 30000 / 1001 + 1e-6).rounded(.down))
+        let tens = n / 17982, rest = n % 17982
+        n += 18 * tens + (rest >= 2 ? 2 * ((rest - 2) / 1798) : 0)
+        return Timecode(n / 108_000 % 24, n / 1800 % 60, n / 30 % 60, n % 30, fps: 29.97, dropFrame: true).description
+    }
+
+    /// Seconds for "HH:MM:SS:FF" (at `fps`; 29.97 is drop frame), "HH:MM:SS.s", "MM:SS" or plain seconds.
     public static func seconds(_ text: String, fps: Double) -> Double? {
         let t = text.trimmingCharacters(in: .whitespaces)
         if let s = Double(t), s.isFinite { return s >= 0 ? s : nil }
@@ -53,6 +67,7 @@ public struct Timecode: Equatable, CustomStringConvertible {
         if parts.count == 4 {
             guard let h = Int(parts[0]), let m = Int(parts[1]), let s = Int(parts[2]), let f = Int(parts[3]),
                   (0..<24).contains(h), (0..<60).contains(m), (0..<60).contains(s), f >= 0, Double(f) < fps.rounded() else { return nil }
+            if isDropFrame(fps) { return Timecode(h, m, s, f, fps: 29.97, dropFrame: true).totalSeconds }
             return Double(3600 * h + 60 * m + s) + Double(f) / fps.rounded()
         }
         let numbers = parts.compactMap(Double.init)
