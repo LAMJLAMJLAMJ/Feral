@@ -10,42 +10,67 @@ struct InspectorView: View {
     let meters: MeterStore
     let state: ShowState
     @Binding var selection: Selection?
+    @Binding var multiple: Set<Selection>
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                switch selection {
-                case .source(let id):
-                    if let s = state.source(id) { SourceInspector(model: model, meters: meters, state: state, source: s, selection: $selection) }
-                case .speaker(let id):
-                    if let s = state.speaker(id) { SpeakerInspector(model: model, meters: meters, state: state, speaker: s) }
-                case .snapshot(let id):
-                    if let s = state.snapshot(id) { SnapshotInspector(model: model, state: state, snapshot: s, selection: $selection) }
-                case .listener:
-                    ListenerInspector(model: model, state: state)
-                case .binaural:
-                    HeadphonesPanel(model: model)
-                case .lfe:
-                    LFEGroupInspector(model: model, state: state)
-                case .speakerGroup(let id):
-                    if let g = state.group(id) { OutputGroupInspector(model: model, state: state, group: g, selection: $selection) }
-                case .sourceGroup(let id):
-                    if let g = state.sourceGroup(id) {
-                        if g.stereo, let left = state.stereoPair(g)?.left {
-                            SourceInspector(model: model, meters: meters, state: state, source: left, selection: $selection)
-                        } else {
-                            SourceGroupInspector(model: model, state: state, group: g, selection: $selection)
-                        }
-                    }
-                case .cue(let id):
-                    if let c = state.cue(id) { CueInspector(model: model, state: state, cue: c, selection: $selection) }
-                case .room(let id):
-                    if let r = state.room(id) { RoomInspector(model: model, state: state, room: r, selection: $selection) }
-                case nil:
-                    ShowSummary(state: state)
+                if multiple.count > 1 {
+                    several
+                } else {
+                    single
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Several selected: sources or speakers are edited together.
+    @ViewBuilder
+    private var several: some View {
+        let sources = state.show.sources.filter { multiple.contains(.source($0.id)) }
+        let speakers = state.system.speakers.filter { multiple.contains(.speaker($0.id)) }.sorted { $0.number < $1.number }
+        let others = multiple.count - sources.count - speakers.count
+        if !sources.isEmpty && speakers.isEmpty && others == 0 {
+            MultiSourceInspector(model: model, state: state, sources: sources, selection: $selection, multiple: $multiple)
+        } else if !speakers.isEmpty && sources.isEmpty && others == 0 {
+            MultiSpeakerInspector(model: model, state: state, speakers: speakers, selection: $selection, multiple: $multiple)
+        } else {
+            MixedSelectionSummary(sources: sources.count, speakers: speakers.count, others: others)
+        }
+    }
+
+    @ViewBuilder
+    private var single: some View {
+        switch selection {
+        case .source(let id):
+            if let s = state.source(id) { SourceInspector(model: model, meters: meters, state: state, source: s, selection: $selection) }
+        case .speaker(let id):
+            if let s = state.speaker(id) { SpeakerInspector(model: model, meters: meters, state: state, speaker: s) }
+        case .snapshot(let id):
+            if let s = state.snapshot(id) { SnapshotInspector(model: model, state: state, snapshot: s, selection: $selection) }
+        case .listener:
+            ListenerInspector(model: model, state: state)
+        case .binaural:
+            HeadphonesPanel(model: model)
+        case .lfe:
+            LFEGroupInspector(model: model, state: state)
+        case .speakerGroup(let id):
+            if let g = state.group(id) { OutputGroupInspector(model: model, state: state, group: g, selection: $selection) }
+        case .sourceGroup(let id):
+            if let g = state.sourceGroup(id) {
+                if g.stereo, let left = state.stereoPair(g)?.left {
+                    SourceInspector(model: model, meters: meters, state: state, source: left, selection: $selection)
+                } else {
+                    SourceGroupInspector(model: model, state: state, group: g, selection: $selection)
+                }
+            }
+        case .cue(let id):
+            if let c = state.cue(id) { CueInspector(model: model, state: state, cue: c, selection: $selection) }
+        case .room(let id):
+            if let r = state.room(id) { RoomInspector(model: model, state: state, room: r, selection: $selection) }
+        case nil:
+            ShowSummary(state: state)
         }
     }
 }
@@ -175,15 +200,21 @@ struct NumberField: View {
     }
 
     private func commit() {
-        let t = text.trimmingCharacters(in: .whitespaces)
-            .replacingOccurrences(of: "\u{2212}", with: "-")   // a typographic minus
-            .replacingOccurrences(of: ",", with: ".")
-        if let v = Double(t), v.isFinite {
+        if let v = Self.parse(text) {
             if v != value { set(v) }
             text = Self.format(v)
         } else {
             text = Self.format(value)
         }
+    }
+
+    /// A typed number, or nil.
+    static func parse(_ text: String) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "\u{2212}", with: "-")   // a typographic minus
+            .replacingOccurrences(of: ",", with: ".")
+        guard let v = Double(t), v.isFinite else { return nil }
+        return v
     }
 
     static func format(_ v: Double) -> String {
@@ -547,6 +578,8 @@ struct DistanceSection: View {
     @ObservedObject var model: EngineModel
     let state: ShowState
     let source: Source
+    /// More sources a change also goes to (a multiple selection); `source` is the one shown.
+    var also: [UUID] = []
 
     var body: some View {
         let d = source.distance ?? .off
@@ -579,9 +612,12 @@ struct DistanceSection: View {
     }
 
     private func set(_ change: (inout SourceDistance) -> Void) {
-        var d = source.distance ?? .off
-        change(&d)
-        model.update(source.id, SourceValues(distance: d))
+        // Each source keeps its other distance settings; only the one changed is set on all.
+        model.updateEach([source.id] + also) { s in
+            var d = s.distance ?? .off
+            change(&d)
+            return SourceValues(distance: d)
+        }
     }
 }
 

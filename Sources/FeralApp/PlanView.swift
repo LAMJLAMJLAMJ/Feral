@@ -1,4 +1,5 @@
 #if canImport(SwiftUI) && os(macOS)
+import AppKit
 import FeralScene
 import SwiftUI
 
@@ -49,6 +50,8 @@ struct PlanView: View {
     @ObservedObject var meters: MeterStore
     let state: ShowState
     @Binding var selection: Selection?
+    /// Several sources or speakers: ⌘-click or ⇧-click adds or takes one out; dragging one moves them all.
+    @Binding var multiple: Set<Selection>
     let moveSpeakers: Bool
     @AppStorage("planLevels") private var showLevels = true
     @AppStorage("planSpeakerNames") private var speakerNames = false
@@ -61,10 +64,16 @@ struct PlanView: View {
         /// Where the source started, and where its linked group partners started.
         var start: Position
         var partners: [UUID: Position] = [:]
+        /// The other selected speakers dragged along, and where they started.
+        var speakers: [UUID: Position] = [:]
+        /// Pressed on one of several selected: a click without a drag selects just it.
+        var fromSeveral = false
         /// With the azimuth lock: degrees turned round the listener since the drag started.
         var turn: Double?
     }
     @State private var drag: Drag?
+    /// A ⌘- or ⇧-click: it changed the selection, so the rest of the gesture does nothing.
+    @State private var clickOnly = false
     @State private var panning: (start: CGSize, moved: Bool)?
     @State private var frozen: (minX: Double, maxX: Double, minY: Double, maxY: Double)?
     @State private var lastSent = Date.distantPast
@@ -232,7 +241,7 @@ struct PlanView: View {
             if meters.output(sp.output)?.clipped == true {
                 ctx.stroke(box, with: .color(.red), lineWidth: 1.5)
             }
-            if selection == .speaker(sp.id) {
+            if selection == .speaker(sp.id) || multiple.contains(.speaker(sp.id)) {
                 ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 10, y: c.y - 10, width: 20, height: 20)), with: .color(.accentColor), lineWidth: 2)
             }
             let label = speakerNames ? sp.label : "\(sp.number)"
@@ -319,7 +328,7 @@ struct PlanView: View {
                 ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r - 1.5, y: c.y - r - 1.5, width: 2 * r + 3, height: 2 * r + 3)),
                            with: .color(.orange), lineWidth: 2)
             }
-            if selection == .source(s.id) {
+            if selection == .source(s.id) || multiple.contains(.source(s.id)) {
                 ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r - 4, y: c.y - r - 4, width: 2 * r + 8, height: 2 * r + 8)),
                            with: .color(.accentColor), lineWidth: 2)
             }
@@ -351,16 +360,42 @@ struct PlanView: View {
     }
 
     private func dragChanged(_ g: DragGesture.Value, _ f: PlanFrame) {
+        if clickOnly { return }
         if drag == nil && panning == nil {
             if let target = hit(g.startLocation, f) {
-                selection = target
+                let flags = NSEvent.modifierFlags
+                if flags.contains(.command) || flags.contains(.shift), gathers(target) {
+                    toggle(target)
+                    clickOnly = true
+                    return
+                }
+                let several = multiple.count > 1 && multiple.contains(target)
+                if !several { selection = target }
                 switch target {
                 case .source(let id):
                     guard let s = state.source(id) else { return }
-                    drag = Drag(target: target, position: s.position, start: s.position, partners: model.dragPartners(of: id))
+                    var partners = model.dragPartners(of: id)
+                    if several {
+                        // The rest of the selection, and their own linked partners, move with it.
+                        for case .source(let other) in multiple where other != id {
+                            if let o = state.source(other) { partners[other] = o.position }
+                            for (k, v) in model.dragPartners(of: other) where k != id { partners[k] = v }
+                        }
+                    }
+                    drag = Drag(target: target, position: s.position, start: s.position, partners: partners, fromSeveral: several)
                 case .speaker(let id):
-                    guard moveSpeakers, let s = state.speaker(id) else { return }
-                    drag = Drag(target: target, position: s.position, start: s.position)
+                    guard let s = state.speaker(id) else { return }
+                    guard moveSpeakers else {
+                        if several { drag = Drag(target: target, position: s.position, start: s.position, fromSeveral: true) }
+                        return
+                    }
+                    var others: [UUID: Position] = [:]
+                    if several {
+                        for case .speaker(let other) in multiple where other != id {
+                            if let o = state.speaker(other) { others[other] = o.position }
+                        }
+                    }
+                    drag = Drag(target: target, position: s.position, start: s.position, speakers: others, fromSeveral: several)
                 case .listener:
                     guard moveSpeakers else { return }
                     let p = state.system.listener.position
@@ -380,6 +415,7 @@ struct PlanView: View {
             return
         }
         guard var d = drag else { return }
+        if case .speaker = d.target, !moveSpeakers { return }
         let v = f.venue(g.location)
         if azimuthLock, case .source = d.target {
             // Only the azimuth changes: the source turns round the listener to where the mouse is,
@@ -404,15 +440,52 @@ struct PlanView: View {
     }
 
     private func dragEnded(_ g: DragGesture.Value, _ f: PlanFrame) {
-        if let d = drag {
-            send(d)
+        if clickOnly {
+            clickOnly = false
+        } else if let d = drag {
+            let moved = hypot(g.translation.width, g.translation.height) > 3
+            if d.fromSeveral && !moved {
+                // A plain click on one of several: just it.
+                multiple = []
+                selection = d.target
+            } else if case .speaker = d.target, !moveSpeakers {
+                // Speakers stay put unless "Move speakers" is on.
+            } else {
+                send(d)
+            }
         } else if let p = panning, !p.moved {
-            // A click on empty space.
-            selection = nil
+            // A click on empty space (⌘ or ⇧ held keeps the selection).
+            let flags = NSEvent.modifierFlags
+            if !flags.contains(.command) && !flags.contains(.shift) {
+                multiple = []
+                selection = nil
+            }
         }
         drag = nil
         panning = nil
         frozen = nil
+    }
+
+    /// Sources and speakers can be selected together; nothing else is.
+    private func gathers(_ s: Selection) -> Bool {
+        switch s {
+        case .source, .speaker: return true
+        default: return false
+        }
+    }
+
+    /// ⌘- or ⇧-click: puts a source or speaker in the selection, or takes it out.
+    private func toggle(_ target: Selection) {
+        var set = multiple.count > 1 ? multiple : (selection.map { [$0] } ?? [])
+        set = set.filter(gathers)
+        if set.contains(target) { set.remove(target) } else { set.insert(target) }
+        if set.count > 1 {
+            multiple = set
+            selection = nil
+        } else {
+            multiple = []
+            selection = set.first
+        }
     }
 
     private func send(_ d: Drag) {
@@ -427,7 +500,18 @@ struct PlanView: View {
         case .speaker(let id):
             guard var s = state.speaker(id) else { return }
             s.position = d.position
-            model.apply(.setSpeaker(speaker: s))
+            if d.speakers.isEmpty {
+                model.apply(.setSpeaker(speaker: s))
+            } else {
+                let dx = d.position.x - d.start.x, dy = d.position.y - d.start.y, dz = d.position.z - d.start.z
+                var list = [s]
+                for (other, start) in d.speakers {
+                    guard var o = state.speaker(other) else { continue }
+                    o.position = Position(start.x + dx, start.y + dy, start.z + dz)
+                    list.append(o)
+                }
+                model.apply(.setSpeakers(speakers: list))
+            }
         case .listener:
             var l = state.system.listener
             l.position = d.position

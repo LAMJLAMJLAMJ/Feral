@@ -948,6 +948,7 @@ final class Engine {
         case .setSource(let s): return "set source \(s.label)"
         case .removeSource: return "removed a source"
         case .setSpeaker(let s): return "set speaker \(s.label)"
+        case .setSpeakers(let list): return list.count == 1 ? "set speaker \(list[0].label)" : "set \(list.count) speakers"
         case .removeSpeaker: return "removed a speaker"
         case .setGroup(let g): return "set group \(g.name)"
         case .removeGroup: return "removed a group"

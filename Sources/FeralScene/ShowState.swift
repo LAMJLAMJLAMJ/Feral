@@ -12,6 +12,8 @@ public enum Command: Codable, Equatable {
     case removeSource(id: UUID)
     /// Adds a speaker, or replaces the one with the same id (its position or its system layer).
     case setSpeaker(speaker: Speaker)
+    /// Adds or replaces several speakers at once (a multiple selection's edit), with one rebuild.
+    case setSpeakers(speakers: [Speaker])
     case removeSpeaker(id: UUID)
     /// Adds a group, or replaces the one with the same id.
     case setGroup(group: SpeakerGroup)
@@ -208,6 +210,16 @@ public struct ShowState: Equatable {
                 system.speakers.append(speaker)
             }
             return .layout(crossfade: false)
+
+        case .setSpeakers(let speakers):
+            for speaker in speakers {
+                if let i = system.speakers.firstIndex(where: { $0.id == speaker.id }) {
+                    system.speakers[i] = speaker
+                } else {
+                    system.speakers.append(speaker)
+                }
+            }
+            return speakers.isEmpty ? .none : .layout(crossfade: false)
 
         case .removeSpeaker(let id):
             guard let i = system.speakers.firstIndex(where: { $0.id == id }) else { throw ConfigError("no speaker has id \(id)") }
