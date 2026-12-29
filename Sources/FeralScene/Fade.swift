@@ -124,6 +124,7 @@ public struct SnapshotFade {
         // Polarity flips halfway.
         if let x = b.invert { v.invert = t >= 0.5 ? x : (a.invert ?? x) }
         if let x = b.eq { v.eq = done ? x : (a.eq ?? .flat).fading(to: x, at: t) }
+        if let x = b.gate { v.gate = done ? x : (a.gate ?? .off).fading(to: x, at: t) }
         if let x = b.compressor { v.compressor = done ? x : (a.compressor ?? .off).fading(to: x, at: t) }
         if let x = b.distance { v.distance = done ? x : (a.distance ?? .off).fading(to: x, at: t) }
         if let x = b.reverb { v.reverb = done ? x : (a.reverb ?? .off).fading(to: x, at: t) }
@@ -195,6 +196,37 @@ extension Compressor {
                                gainDB: lerp(x.gainDB, y.gainDB, t))
             }
         }
+        return v
+    }
+}
+
+extension SourceGate {
+    /// This gate a fraction `t` (after the curve, below 1) of the way to `to`.
+    func fading(to b: SourceGate, at t: Double) -> SourceGate {
+        // Off is no range: one turning on starts there with its new settings, one turning off ends
+        // there with its old ones. Between two gates that are on, the mode changes halfway.
+        var a = self, target = b
+        if !a.on { a = b; a.rangeDB = 0 }
+        if !target.on { target = a; target.rangeDB = 0 }
+        var v = SourceGate(on: on || b.on, mode: t >= 0.5 ? target.mode : a.mode)
+        v.thresholdDB = lerp(a.thresholdDB, target.thresholdDB, t)
+        v.rangeDB = lerp(a.rangeDB, target.rangeDB, t)
+        v.ratio = lerp(a.ratio, target.ratio, t)
+        v.attackMS = glide(a.attackMS, target.attackMS, t)
+        v.holdMS = lerp(a.holdMS, target.holdMS, t)
+        v.releaseMS = glide(a.releaseMS, target.releaseMS, t)
+        v.hysteresisDB = lerp(a.hysteresisDB, target.hysteresisDB, t)
+        // A key filter appearing sweeps in from the edge of the band, one going sweeps out to it.
+        func sweep(_ x: Double?, _ y: Double?, edge: Double) -> Double? {
+            switch (x, y) {
+            case let (x?, y?): return glide(x, y, t)
+            case let (nil, y?): return glide(edge, y, t)
+            case let (x?, nil): return glide(x, edge, t)
+            case (nil, nil): return nil
+            }
+        }
+        v.keyHighPassHz = sweep(a.keyHighPassHz, target.keyHighPassHz, edge: 20)
+        v.keyLowPassHz = sweep(a.keyLowPassHz, target.keyLowPassHz, edge: 20_000)
         return v
     }
 }

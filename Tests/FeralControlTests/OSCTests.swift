@@ -284,6 +284,27 @@ final class ControlMapperTests: XCTestCase {
         XCTAssertEqual(m.cueMessages(status), [OSCMessage("/feral/cue/current", [.string("12.5"), .string("")]),
                                                OSCMessage("/feral/cue/next", [.string(""), .string("")])])
         XCTAssertEqual(m.dump(adm: false, status: nil).filter { $0.address.hasSuffix("/xyz") }.count, 2)
+        XCTAssertEqual(m.dump(adm: false, status: nil).first, OSCMessage("/feral/speakers", [.int(0)]))
+        XCTAssertFalse(m.dump(adm: true, status: nil).contains { $0.address.hasPrefix("/feral/speaker") })
+    }
+
+    func testSpeakerEcho() throws {
+        var s = state()
+        let a = Speaker(number: 2, name: "Main R", output: 2, position: Position(3, 0, 5))
+        let b = Speaker(number: 1, output: 7, position: Position(-3, 0.5, 5))
+        let add = Command.setSpeakers(speakers: [a, b])
+        _ = try s.apply(add)
+        let m = ControlMapper(state: s)
+        XCTAssertEqual(m.echo(add, adm: false), [
+            OSCMessage("/feral/speakers", [.int(2)]),
+            OSCMessage("/feral/speaker/1", [.float(-3), .float(0.5), .float(5), .string("Speaker 1"), .int(7)]),
+            OSCMessage("/feral/speaker/2", [.float(3), .float(0), .float(5), .string("Main R"), .int(2)]),
+        ])
+        XCTAssertEqual(m.echo(add, adm: true), [])
+        let remove = Command.removeSpeaker(id: a.id)
+        _ = try s.apply(remove)
+        XCTAssertEqual(ControlMapper(state: s).echo(remove, adm: false).map(\.address), ["/feral/speakers", "/feral/speaker/1"])
+        XCTAssertEqual(ControlMapper(state: s).dump(adm: false, status: nil).prefix(2).map(\.address), ["/feral/speakers", "/feral/speaker/1"])
     }
 }
 

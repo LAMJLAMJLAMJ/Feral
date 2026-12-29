@@ -441,14 +441,30 @@ public struct ControlMapper {
             }
         case .setSource(let s):
             return echo(s, state.values(of: s), adm: adm)
+        case .setSpeaker, .setSpeakers, .removeSpeaker:
+            return adm ? [] : speakerMessages()
         default:
             return []
         }
     }
 
-    /// Every source's values and the cue list position, for a new subscriber.
+    /// Every source's values and the cue list position (and, in Feral's namespace, the speakers),
+    /// for a new subscriber.
     public func dump(adm: Bool, status: EngineStatus?) -> [OSCMessage] {
-        state.show.sources.flatMap { echo($0, state.values(of: $0), adm: adm) } + (adm ? [] : cueMessages(status))
+        (adm ? [] : speakerMessages()) + state.show.sources.flatMap { echo($0, state.values(of: $0), adm: adm) }
+            + (adm ? [] : cueMessages(status))
+    }
+
+    /// The whole speaker layout: /feral/speakers {count}, then /feral/speaker/{n} x y z name output
+    /// for each speaker by number. Sent whole on any speaker change, so a receiver can start a new
+    /// list at /feral/speakers and drop speakers that are gone.
+    public func speakerMessages() -> [OSCMessage] {
+        let speakers = state.system.speakers.sorted { $0.number < $1.number }
+        return [OSCMessage("/feral/speakers", [.int(Int32(speakers.count))])] + speakers.map { s in
+            OSCMessage("/feral/speaker/\(s.number)", [.float(Float(s.position.x)), .float(Float(s.position.y)),
+                                                      .float(Float(s.position.z)), .string(s.name ?? "Speaker \(s.number)"),
+                                                      .int(Int32(s.output))])
+        }
     }
 
     /// /feral/cue/current and /feral/cue/next: the cue numbers ("" for none) and names.

@@ -50,6 +50,9 @@ var channel: Int?
 var midiDestination = "Feral"
 var fps: Double?
 var startTime: String?
+var scopeSources: [String]?
+var scopeFields: [String]?
+var scopeRooms: [String]?
 var files: [String] = []
 while !args.isEmpty {
     let arg = args.removeFirst()
@@ -78,6 +81,9 @@ while !args.isEmpty {
         guard let n = Double(value()) else { fail("--fps needs 24, 25 or 30") }
         fps = n
     case "--start": startTime = value()
+    case "--sources": scopeSources = value().split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+    case "--fields": scopeFields = value().split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+    case "--rooms": scopeRooms = value().split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
     case "--port":
         guard let n = Int(value()) else { fail("--port needs a number") }
         port = n
@@ -312,7 +318,9 @@ default:
     feral-cli go [CUE]                                run the next cue, or cue CUE (a number such as 12.5)
     feral-cli recall SNAPSHOT [--fade S]              recall a snapshot (by number or name)
     feral-cli move SOURCE X Y [Z]                     move a source (by number) to X Y Z metres
-    feral-cli store NAME [--fade S]                   store every source as a new snapshot
+    feral-cli store NAME [--fade S] [--sources 1,2,G:Band] [--fields position,gain,gate,...] [--rooms 1,2]
+                                                      store a new snapshot: every source and field, or only these
+                                                      (G:NAME is a source group; fields: \(SnapshotField.allCases.map(\.rawValue).joined(separator: ",")))
     feral-cli cue NUMBER SNAPSHOT [--fade S] [--name N] [--follow]   add a cue (or change cue NUMBER)
     feral-cli stop                                    stop every running fade where it is
     feral-cli save                                    save the show (and empty its journal)
@@ -358,7 +366,9 @@ default:
     feral-cli motion bpm BPM [BEATS] | speed X        the tempo (beats a bar), every clip's speed
     feral-cli motion sync internal | mtc | ltc INPUT  what the motion clock follows
     feral-cli motion scene ROW NAME                   name a scene (row)
-    feral-cli motion at TIME play scene 2             a timecode trigger (any motion action, go CUE); at clear
+    feral-cli motion at TIME play scene 2             a timecode trigger (any motion action, go CUE, recall SNAPSHOT [--fade S]); at clear
+    feral-cli motion fps 24|25|29.97|30               the frame rate timecode triggers are written in
+    feral-cli motion chase on|off                     on: a timecode jump recalls the snapshot that should be up
     feral-cli motion remove TRACK                     remove a track and its clips
     feral-cli ltc-wav OUT.wav [--start T] [--seconds S] [--fps F]   write LTC to play into Feral (default 01:00:00:00, 60 s, 25)
 

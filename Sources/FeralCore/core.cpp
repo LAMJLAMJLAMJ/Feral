@@ -64,6 +64,13 @@ bool feral_state::finish(double maxDelay) {
         if (p.link < 0 || p.link >= inputs || p.link == in) p.link = -1;
         p.delay = std::isfinite(p.delay) ? static_cast<float>(std::clamp<double>(p.delay, 0, maxDelay)) : 0.0f;
         p.trim = std::isfinite(p.trim) ? std::clamp(p.trim, -16.0f, 16.0f) : 1.0f;
+        if (!std::isfinite(p.gate_open) || p.gate_open < 0) p.gate_open = 0;
+        p.gate_close = std::isfinite(p.gate_close) ? std::clamp(p.gate_close, 0.0f, p.gate_open) : p.gate_open;
+        p.gate_floor = std::isfinite(p.gate_floor) ? std::clamp(p.gate_floor, 0.0f, 1.0f) : 0.0f;
+        p.gate_ratio = std::isfinite(p.gate_ratio) ? std::clamp(p.gate_ratio, 0.0f, 100.0f) : 0.0f;
+        p.gate_attack = std::isfinite(p.gate_attack) && p.gate_attack > 0 ? std::min(p.gate_attack, 1.0f) : 1.0f;
+        p.gate_release = unit(p.gate_release);
+        p.gate_hold = std::isfinite(p.gate_hold) ? std::clamp(p.gate_hold, 0.0f, 1e7f) : 0.0f;
         for (auto &b : p.bands) {
             if (!std::isfinite(b.threshold) || b.threshold < 0) b.threshold = 0;
             if (!std::isfinite(b.ratio) || b.ratio < 1) b.ratio = 1;
@@ -294,8 +301,17 @@ struct InputRuntime {
     float xz1[FERAL_CROSSOVER_SECTIONS], xz2[FERAL_CROSSOVER_SECTIONS];
     float bandEnvelope[FERAL_COMP_BANDS] = {};
     float bandGain[FERAL_COMP_BANDS] = {1, 1, 1};
+    // The gate: its key filter and its state, the key's level, whether it is open, the hold left
+    // and the gain now. It starts open, at unity.
+    feral_biquad key[FERAL_GATE_KEY_SECTIONS];
+    float kz1[FERAL_GATE_KEY_SECTIONS] = {}, kz2[FERAL_GATE_KEY_SECTIONS] = {};
+    float gateLevel = 0;
+    bool gateOpen = true;
+    float gateHold = 0;
+    float gateGain = 1;
 
     InputRuntime() {
+        for (auto &b : key) b = {1, 0, 0, 0, 0};
         for (auto &b : crossover) b = {1, 0, 0, 0, 0};
         std::fill(xz1, xz1 + FERAL_CROSSOVER_SECTIONS, 0.0f);
         std::fill(xz2, xz2 + FERAL_CROSSOVER_SECTIONS, 0.0f);
@@ -443,6 +459,7 @@ struct feral_core {
     std::array<float, FERAL_MAX_CHANNELS> inputPowerState{}, outputPowerState{};
     // Each input compressor's deepest reduction in dB since the last read.
     std::array<std::atomic<float>, FERAL_MAX_CHANNELS> inputReduction{};
+    std::array<std::atomic<float>, FERAL_MAX_CHANNELS> gateReduction{};
     std::array<std::atomic<float>, static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_COMP_BANDS> bandReduction{};
 
     // The analysis tap: one input's samples before and after its processing, in rings the audio
@@ -543,6 +560,14 @@ feral_input_params feral_input_defaults(void) {
     p.comp_makeup = 1;
     p.delay = 0;
     p.trim = 1;
+    p.gate_open = 0;
+    p.gate_close = 0;
+    p.gate_floor = 0;
+    p.gate_ratio = 0;
+    p.gate_attack = 1;
+    p.gate_release = 0;
+    p.gate_hold = 0;
+    for (auto &b : p.gate_key) b = kFlat;
     p.multiband = 0;
     for (auto &b : p.crossover) b = kFlat;
     for (auto &b : p.bands) b = {0, 1, 0, 0, 1};
@@ -817,6 +842,7 @@ void feral_core_audio_detached(feral_core *core) {
         core->inputPower[i].store(0, std::memory_order_relaxed);
         core->outputPower[i].store(0, std::memory_order_relaxed);
         core->inputReduction[i].store(0, std::memory_order_relaxed);
+        core->gateReduction[i].store(0, std::memory_order_relaxed);
         for (int b = 0; b < FERAL_COMP_BANDS; ++b) core->bandReduction[i * FERAL_COMP_BANDS + b].store(0, std::memory_order_relaxed);
     }
     core->meteredInputs = core->meteredOutputs = 0;
@@ -935,6 +961,11 @@ uint64_t feral_core_read_analysis(feral_core *core, float *pre, float *post, int
 void feral_core_read_band_reduction(feral_core *core, float *reduction_db, int inputs) {
     inputs = std::clamp(inputs, 0, FERAL_MAX_CHANNELS);
     for (int i = 0; i < inputs * FERAL_COMP_BANDS; ++i) reduction_db[i] = core->bandReduction[i].exchange(0, std::memory_order_relaxed);
+}
+
+void feral_core_read_gate_reduction(feral_core *core, float *reduction_db, int inputs) {
+    inputs = std::clamp(inputs, 0, FERAL_MAX_CHANNELS);
+    for (int i = 0; i < inputs; ++i) reduction_db[i] = core->gateReduction[i].exchange(0, std::memory_order_relaxed);
 }
 
 void feral_core_read_reduction(feral_core *core, float *reduction_db, int inputs) {
@@ -1198,6 +1229,40 @@ float compress(float *y, const float *detector, float &envelope, float threshold
     return deepest;
 }
 
+/// Gates or expands y in place by its key (key: the key-filtered level, the louder side's for a
+/// linked pair). The key's level follows peaks at once and falls over about 10 ms (kGateFall per
+/// sample), so a low note does not open and close the gate within its own cycle. Returns the lowest gain.
+float gate(float *y, const float *key, InputRuntime &r, const feral_input_params &p, float fall, int frames) {
+    float level = r.gateLevel, g = r.gateGain, hold = r.gateHold, deepest = 1;
+    bool open = r.gateOpen;
+    const bool expander = p.gate_ratio > 0;
+    for (int n = 0; n < frames; ++n) {
+        const float k = key[n];
+        level = k > level ? k : level * fall;
+        float target;
+        if (level >= p.gate_open) {
+            open = true;
+            hold = p.gate_hold;
+            target = 1;
+        } else if (open && (level >= p.gate_close || hold > 0)) {
+            if (level < p.gate_close) hold -= 1;
+            target = 1;
+        } else {
+            open = false;
+            target = expander && level > 0 ? std::max(p.gate_floor, std::pow(level / p.gate_open, p.gate_ratio)) : p.gate_floor;
+        }
+        if (g < target) g = std::min(target, g + p.gate_attack);
+        else if (g > target) g = std::max(target, g * p.gate_release);
+        y[n] *= g;
+        deepest = std::min(deepest, g);
+    }
+    r.gateLevel = flushTiny(level);
+    r.gateGain = g;
+    r.gateHold = hold;
+    r.gateOpen = open;
+    return deepest;
+}
+
 /// y *= gain, ramping from `now` to `target` over the block when they differ; now becomes target.
 void rampGain(float *y, float &now, float target, int frames) {
     if (now != target) {
@@ -1214,7 +1279,7 @@ void rampGain(float *y, float &now, float target, int frames) {
 /// none is still settling), otherwise its processed copy. Audio thread; no allocation.
 void processInputs(feral_core *core, const RenderState *next, const float *const *raw, int lines, int frames,
                    uint32_t block, const feral_motion_params &motion) {
-    bool busy[FERAL_MAX_CHANNELS];
+    bool busy[FERAL_MAX_CHANNELS], hasEQ[FERAL_MAX_CHANNELS];
     for (int in = 0; in < lines; ++in) {
         const feral_input_params &p = next && in < next->inputs ? next->inputParams[in] : kNone;
         InputRuntime &r = core->inputRuntime[in];
@@ -1224,8 +1289,9 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         bool eq = false;
         for (int b = 0; b < FERAL_INPUT_EQ_BANDS; ++b) eq = eq || !isFlat(p.eq[b]) || !isFlat(r.eq[b]);
         const bool delayed = p.delay != 0 || r.delay.current != 0 || r.delay.target != 0 || r.delay.length != 0;
+        hasEQ[in] = eq;
         busy[in] = raw[in] && (eq || delayed || p.trim != 1 || r.trim != 1 || p.comp_threshold > 0 || p.multiband ||
-                               r.split || p.comp_makeup != 1 || r.makeup != 1);
+                               r.split || p.comp_makeup != 1 || r.makeup != 1 || p.gate_open > 0 || r.gateGain != 1);
         if (!busy[in]) {
             core->inputSources[in] = raw[in];
             r = InputRuntime{};
@@ -1241,8 +1307,67 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
             std::copy(raw[in], raw[in] + frames, y);
         }
         rampGain(y, r.trim, p.trim, frames);
-        if (eq) runEQ(r.eq, r.z1, r.z2, p.eq, FERAL_INPUT_EQ_BANDS, y, frames);
         core->inputSources[in] = y;
+    }
+
+    // Gates, after trim and before the EQ. A linked pair's keys hear the louder side, so both open
+    // and close together. A gate turned off lets its gain rise back to unity at its attack rate.
+    {
+        const float fall = static_cast<float>(std::exp(-1.0 / (0.010 * core->sampleRate)));
+        bool gated[FERAL_MAX_CHANNELS] = {};
+        float keys[2][FERAL_MAX_FRAMES];
+        for (int in = 0; in < lines; ++in) {
+            if (!busy[in] || gated[in]) continue;
+            const feral_input_params &p = next && in < next->inputs ? next->inputParams[in] : kNone;
+            int pair[2] = {in, -1};
+            int count = 1;
+            if (p.link > in && p.link < lines && busy[p.link]) { pair[1] = p.link; count = 2; }
+            const feral_input_params *qs[2];
+            bool any = false;
+            for (int k = 0; k < count; ++k) {
+                gated[pair[k]] = true;
+                qs[k] = next && pair[k] < next->inputs ? &next->inputParams[pair[k]] : &kNone;
+                InputRuntime &r = core->inputRuntime[pair[k]];
+                any = any || qs[k]->gate_open > 0 || r.gateGain != 1;
+            }
+            if (!any) continue;
+            for (int k = 0; k < count; ++k) {
+                InputRuntime &r = core->inputRuntime[pair[k]];
+                const float *y = core->inputScratch + static_cast<size_t>(pair[k]) * FERAL_MAX_FRAMES;
+                std::copy(y, y + frames, keys[k]);
+                runEQ(r.key, r.kz1, r.kz2, qs[k]->gate_key, FERAL_GATE_KEY_SECTIONS, keys[k], frames);
+                for (int n = 0; n < frames; ++n) keys[k][n] = std::fabs(keys[k][n]);
+            }
+            if (count == 2) for (int n = 0; n < frames; ++n) keys[0][n] = keys[1][n] = std::max(keys[0][n], keys[1][n]);
+            for (int k = 0; k < count; ++k) {
+                InputRuntime &r = core->inputRuntime[pair[k]];
+                float *y = core->inputScratch + static_cast<size_t>(pair[k]) * FERAL_MAX_FRAMES;
+                feral_input_params q = *qs[k];
+                if (q.gate_open <= 0) {
+                    // Off: open fully at the attack rate it had (or at once).
+                    q.gate_open = q.gate_close = 0;
+                    q.gate_floor = 1;
+                    q.gate_ratio = 0;
+                    q.gate_attack = std::max(q.gate_attack, 1.0f / 480.0f);
+                    r.gateOpen = true;
+                    r.gateHold = 0;
+                }
+                const float deepest = gate(y, keys[k], r, q, fall, frames);
+                if (deepest < 1) {
+                    const float db = deepest > 0 ? -20.0f * std::log10(deepest) : 120.0f;
+                    auto &meter = core->gateReduction[pair[k]];
+                    if (db > meter.load(std::memory_order_relaxed)) meter.store(db, std::memory_order_relaxed);
+                }
+            }
+        }
+    }
+
+    // EQs, after the gates.
+    for (int in = 0; in < lines; ++in) {
+        if (!busy[in] || !hasEQ[in]) continue;
+        const feral_input_params &p = next && in < next->inputs ? next->inputParams[in] : kNone;
+        InputRuntime &r = core->inputRuntime[in];
+        runEQ(r.eq, r.z1, r.z2, p.eq, FERAL_INPUT_EQ_BANDS, core->inputScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES, frames);
     }
 
     // Compressors, after every EQ. A linked pair runs together, when its first input comes up: both
