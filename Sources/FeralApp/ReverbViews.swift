@@ -44,7 +44,7 @@ struct ReverbSection: View {
                 LabeledContent("Reverb send") {
                     LevelSlider(value: r.sendDB, range: -40...10, step: 0.5, unit: "dB") { v in set { $0.sendDB = v } }
                 }
-                .help("The source's send to the room's tail. Distance modelling does not lower it, so a farther source sounds farther away.")
+                .help("The source's send to the room's tail. Distance modelling lowers it half as much as the direct sound, so a farther source sounds wetter.")
                 Toggle("Early reflections", isOn: Binding(get: { r.early }, set: { on in set { $0.early = on } }))
                     .help("The room's walls reflecting this source: 16 reflections that move with it, panned over the room's speakers")
                 if r.early {
