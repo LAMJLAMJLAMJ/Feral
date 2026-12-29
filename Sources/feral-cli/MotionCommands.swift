@@ -140,7 +140,7 @@ func printMotion(_ state: ShowState, _ status: MotionStatus?) {
     let m = state.show.motion
     let t = m.tempo
     print("tempo:  \(t.bpm) BPM, \(t.beatsPerBar) beats a bar, speed \(t.speed); clock: \(t.sync.label)"
-          + (t.sync == .ltc ? " on input \(t.ltcInput ?? 0)" : ""))
+          + (t.sync == .ltc ? " on input \(t.ltcInput ?? 0)" : "") + "; timecode \(t.fps) fps" + (t.chase ? ", chase on" : ""))
     if let s = status {
         print("clock:  " + (s.timecode ?? Timecode(seconds: s.clock).description) + (s.rolling ? " running" : " stopped"))
     }
@@ -156,7 +156,7 @@ func printMotion(_ state: ShowState, _ status: MotionStatus?) {
         }
     }
     for trig in m.timecodeTriggers.sorted(by: { $0.seconds < $1.seconds }) {
-        print("at \(Timecode(seconds: trig.seconds, fps: 25)): \(trig.action)")
+        print("at \(Timecode.label(trig.seconds, fps: t.fps)): \(trig.action)")
     }
 }
 
@@ -244,16 +244,34 @@ func runMotionCommand(_ args: [String]) {
     case "at":
         guard args.count >= 2 else { fail("motion at TIME play scene 2, motion at TIME go CUE, or motion at clear") }
         if args[1] == "clear" { transport(m.tempo, triggers: []); print("no timecode triggers"); return }
-        guard let s = Timecode.seconds(args[1], fps: fps ?? 25) else { fail("motion at: a time is HH:MM:SS:FF (at --fps, default 25)") }
+        let rate = fps ?? m.tempo.fps
+        guard let s = Timecode.seconds(args[1], fps: rate) else { fail("motion at: a time is HH:MM:SS:FF (at --fps, default the show's \(m.tempo.fps))") }
         let rest = Array(args.dropFirst(2))
         let action: TriggerAction
         switch rest.first {
         case "go": action = .go(cue: rest.count > 1 ? rest[1] : nil)
+        case "recall":
+            guard rest.count >= 2, let snap = state.snapshot(matching: rest[1]) else { fail("motion at TIME recall SNAPSHOT") }
+            action = .recall(snapshot: snap.id.uuidString, fadeSeconds: fade)
         case "stop" where rest.count == 2 && rest[1] == "fades": action = .stop
         default: action = .motion(action: parseMotionAction(rest))
         }
         transport(m.tempo, triggers: m.timecodeTriggers + [TimecodeTrigger(seconds: s, action: action)])
-        print("at \(Timecode(seconds: s, fps: fps ?? 25)): \(action)")
+        print("at \(Timecode.label(s, fps: rate)): \(action)")
+    case "fps":
+        guard args.count == 2, let f = Double(args[1]), MotionTempo.frameRates.contains(where: { abs($0 - f) < 0.001 }) else {
+            fail("motion fps 24, 25, 29.97 (drop frame) or 30")
+        }
+        var t = m.tempo
+        t.fps = f
+        transport(t)
+        print("timecode triggers are at \(f) fps")
+    case "chase":
+        guard args.count == 2, ["on", "off"].contains(args[1]) else { fail("motion chase on or off") }
+        var t = m.tempo
+        t.chase = args[1] == "on"
+        transport(t)
+        print("chase \(args[1]): " + (t.chase ? "a timecode jump recalls the snapshot that should be up" : "a timecode jump fires nothing"))
     case let other:
         fail("motion \(other)? Try feral-cli help")
     }

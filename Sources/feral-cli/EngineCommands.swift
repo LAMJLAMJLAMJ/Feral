@@ -154,10 +154,43 @@ func runEngineCommand(_ command: String, _ args: [String]) {
 
     case "store":
         guard args.count == 1 else { fail("store needs a name in quotes: feral-cli store \"Act 1\"") }
-        let capture = SnapshotCapture(number: state.nextSnapshotNumber, name: args[0], fadeSeconds: fade ?? 0)
+        var capture = SnapshotCapture(number: state.nextSnapshotNumber, name: args[0], fadeSeconds: fade ?? 0)
+        if let words = scopeSources {
+            var ids: [UUID] = []
+            for w in words {
+                if w.lowercased().hasPrefix("g:") {
+                    let name = String(w.dropFirst(2)).lowercased()
+                    guard let g = state.show.sourceGroups.first(where: { $0.name.lowercased() == name || "\($0.number)" == name }) else {
+                        fail("no source group \(w.dropFirst(2))")
+                    }
+                    ids += g.sources
+                } else {
+                    guard let s = state.source(matching: w) else { fail("no source \(w)") }
+                    ids.append(s.id)
+                }
+            }
+            capture.sources = ids
+        }
+        if let words = scopeFields {
+            capture.fields = words.map { w -> SnapshotField in
+                guard let f = SnapshotField(rawValue: w) else { fail("no field \(w); fields: \(SnapshotField.allCases.map(\.rawValue).joined(separator: ", "))") }
+                return f
+            }
+            if scopeRooms != nil, capture.fields?.contains(.rooms) == false { capture.fields?.append(.rooms) }
+        }
+        if let words = scopeRooms {
+            capture.rooms = words.map { w -> UUID in
+                guard let r = state.show.rooms.first(where: { "\($0.number)" == w || $0.name.lowercased() == w.lowercased() }) else {
+                    fail("no room \(w) (by number or name)")
+                }
+                return r.id
+            }
+        }
         let c = Command.captureSnapshot(capture: capture)
         session.send(.apply(command: c), until: applied(c))
-        print("stored snapshot \(capture.number) \(capture.name) (\(state.show.sources.count) source(s))")
+        let stored = state.capture(capture)
+        print("stored snapshot \(capture.number) \(capture.name): \(stored.sources.count) source(s), "
+              + "\(state.fields(of: stored).subtracting([.rooms]).map(\.rawValue).sorted().joined(separator: ", ")), \(stored.rooms.count) room(s)")
 
     case "cue":
         guard args.count == 2 else { fail("cue needs a number and a snapshot: feral-cli cue 1 2 --fade 5") }

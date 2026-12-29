@@ -167,11 +167,11 @@ public struct ShowState: Equatable {
                 guard let i = sourceIndex(u.id) else { throw ConfigError("no source has id \(u.id)") }
                 show.sources[i] = try applying(u.values, to: show.sources[i])
                 if !ids.contains(u.id) { ids.append(u.id) }
-                // A stereo pair's level, mute, EQ and compressor are always the same on both sides.
+                // A stereo pair's level, mute, gate, EQ and compressor are always the same on both sides.
                 let shared = SourceValues(gainDB: u.values.gainDB, mute: u.values.mute, width: u.values.width, eq: u.values.eq,
                                           compressor: u.values.compressor, trimDB: u.values.trimDB,
                                           invert: u.values.invert, delayMS: u.values.delayMS, distance: u.values.distance,
-                                          reverb: u.values.reverb)
+                                          reverb: u.values.reverb, gate: u.values.gate)
                 if !shared.isEmpty, let partner = stereoPartner(of: u.id), let j = sourceIndex(partner) {
                     show.sources[j] = try applying(shared, to: show.sources[j])
                     if !ids.contains(partner) { ids.append(partner) }
@@ -410,6 +410,7 @@ public struct ShowState: Equatable {
         if v.lfeOff == true { s.lfeDB = nil } else if let l = v.lfeDB { s.lfeDB = l }
         if let e = v.eq { s.eq = e }
         if let c = v.compressor { s.compressor = c }
+        if let g = v.gate { s.gate = g }
         if let t = v.trimDB { s.trimDB = t }
         if let i = v.invert { s.invert = i }
         if let d = v.delayMS { s.delayMS = d }
@@ -435,6 +436,7 @@ public struct ShowState: Equatable {
         guard s.delayMS.isFinite, (0...1000).contains(s.delayMS) else { throw ConfigError("source \(s.label): delay must be from 0 to 1000 ms") }
         try s.eq?.check("source \(s.label)")
         try s.compressor?.check("source \(s.label)")
+        try s.gate?.check("source \(s.label)")
         try s.distance?.check("source \(s.label)")
         if let r = s.reverb {
             try r.check("source \(s.label)")
@@ -481,7 +483,7 @@ public struct ShowState: Equatable {
         SourceValues(position: s.position, gainDB: s.gainDB, mute: s.mute, width: s.width, sends: s.sends,
                      lfeDB: s.lfeDB, lfeOff: s.lfeDB == nil ? true : nil, eq: s.eq ?? .flat, compressor: s.compressor ?? .off,
                      trimDB: s.trimDB, invert: s.invert, delayMS: s.delayMS, distance: s.distance ?? .off,
-                     reverb: s.reverb ?? .off)
+                     reverb: s.reverb ?? .off, gate: s.gate ?? .off)
     }
 
     /// The fields a snapshot stores (for any of its sources).
@@ -493,6 +495,88 @@ public struct ShowState: Equatable {
 
     /// Every room's sound as it is now, for a snapshot.
     public var roomValues: [RoomValues] { show.rooms.map(RoomValues.init) }
+
+    /// How many of a snapshot's sources store each field (rooms: how many rooms it stores).
+    public func fieldCounts(of snapshot: Snapshot) -> [SnapshotField: Int] {
+        var counts: [SnapshotField: Int] = [:]
+        for s in snapshot.sources { for f in SnapshotField.present(in: s.values) { counts[f, default: 0] += 1 } }
+        if !snapshot.rooms.isEmpty { counts[.rooms] = snapshot.rooms.count }
+        return counts
+    }
+
+    /// The fields a snapshot stores for one of its sources (none: it does not store the source).
+    public func fields(of snapshot: Snapshot, source id: UUID) -> Set<SnapshotField>? {
+        snapshot.sources.first { $0.id == id }.map { SnapshotField.present(in: $0.values) }
+    }
+
+    /// A snapshot that also stores these sources, as they are now, with the fields it stores for its
+    /// other sources (every field when it has none); or one without them.
+    public func snapshot(_ snapshot: Snapshot, including ids: [UUID], _ on: Bool) -> Snapshot {
+        var s = snapshot
+        let drop = Set(ids)
+        s.sources.removeAll { drop.contains($0.id) }
+        guard on else { return s }
+        var fields = self.fields(of: snapshot).subtracting([.rooms])
+        if snapshot.sources.isEmpty || fields.isEmpty { fields = Set(SnapshotField.allCases).subtracting([.rooms]) }
+        for id in ids {
+            guard let source = source(id) else { continue }
+            let all = values(of: source)
+            var v = SourceValues()
+            for f in fields { f.copy(from: all, into: &v) }
+            s.sources.append(SourceUpdate(id: id, values: v))
+        }
+        // In show order, so the list reads as the sources do.
+        let order = Dictionary(uniqueKeysWithValues: show.sources.enumerated().map { ($1.id, $0) })
+        s.sources.sort { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+        return s
+    }
+
+    /// A snapshot that stores one field for one source (taken as the source is now), or no longer
+    /// stores it. A source the snapshot does not store yet is added with only that field.
+    public func snapshot(_ snapshot: Snapshot, source id: UUID, storing field: SnapshotField, _ on: Bool) -> Snapshot {
+        guard field != .rooms else { return snapshot }
+        var s = snapshot
+        if let i = s.sources.firstIndex(where: { $0.id == id }) {
+            var v = s.sources[i].values
+            if let source = source(id) { field.copy(from: values(of: source), into: &v, on) } else if !on { field.copy(from: v, into: &v, false) }
+            // A source left with no field stays in the snapshot's scope (it recalls nothing for it).
+            s.sources[i].values = v
+        } else if on, let source = source(id) {
+            var v = SourceValues()
+            field.copy(from: values(of: source), into: &v)
+            s.sources.append(SourceUpdate(id: id, values: v))
+            let order = Dictionary(uniqueKeysWithValues: show.sources.enumerated().map { ($1.id, $0) })
+            s.sources.sort { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+        }
+        return s
+    }
+
+    /// A snapshot that stores one more room (as it sounds now), or one fewer.
+    public func snapshot(_ snapshot: Snapshot, room id: UUID, _ on: Bool) -> Snapshot {
+        var s = snapshot
+        s.rooms.removeAll { $0.id == id }
+        if on, let room = show.rooms.first(where: { $0.id == id }) {
+            s.rooms.append(RoomValues(room))
+            let order = Dictionary(uniqueKeysWithValues: show.rooms.enumerated().map { ($1.id, $0) })
+            s.rooms.sort { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+        }
+        return s
+    }
+
+    /// A snapshot stored again from the sources and rooms as they are now, keeping exactly its scope:
+    /// the same sources, each with its own fields, and the same rooms. Gone sources and rooms drop out.
+    public func updated(_ snapshot: Snapshot) -> Snapshot {
+        var s = snapshot
+        s.sources = snapshot.sources.compactMap { stored in
+            guard let source = source(stored.id) else { return nil }
+            let all = values(of: source)
+            var v = SourceValues()
+            for f in SnapshotField.present(in: stored.values) { f.copy(from: all, into: &v) }
+            return SourceUpdate(id: stored.id, values: v)
+        }
+        s.rooms = snapshot.rooms.compactMap { stored in show.rooms.first { $0.id == stored.id }.map(RoomValues.init) }
+        return s
+    }
 
     /// A snapshot that stores one more field, taken from its sources as they are now, or one fewer.
     public func snapshot(_ snapshot: Snapshot, storing field: SnapshotField, _ on: Bool) -> Snapshot {
@@ -519,8 +603,9 @@ public struct ShowState: Equatable {
             for f in fields { f.copy(from: all, into: &v) }
             return SourceUpdate(id: s.id, values: v)
         }
+        let rooms = c.rooms.map(Set.init)
         return Snapshot(id: c.id, number: c.number, name: c.name, fadeSeconds: c.fadeSeconds, curve: c.curve, sources: stored,
-                        rooms: fields.contains(.rooms) ? roomValues : [])
+                        rooms: fields.contains(.rooms) ? roomValues.filter { rooms?.contains($0.id) ?? true } : [])
     }
 
     // MARK: To and from the renderer's settings
@@ -568,6 +653,7 @@ public struct ShowState: Equatable {
                             width: s.width, groups: sends, lfeDB: system.lfeMode == .equal ? lfeSend : nil,
                             eq: s.eq, compressor: s.compressor, trimDB: s.trimDB, invert: s.invert, delayMS: s.delayMS,
                             link: stereoPartner(of: s.id).flatMap { source($0)?.input })
+        c.gate = s.gate
         if let air = s.distance?.airDB(at: d), air < 0 { c.airDB = air }
         // The reverb follows the distance modelling, less steeply than the direct sound, so a source
         // sounds wetter as it moves away: the early reflections drop with the direct sound, but each
@@ -592,6 +678,7 @@ public struct ShowState: Equatable {
                              width: 0, groups: [:], lfeDB: nil, eq: s.eq, compressor: s.compressor, trimDB: s.trimDB,
                              invert: s.invert, delayMS: s.delayMS, link: stereoPartner(of: s.id).flatMap { source($0)?.input })
         c.roomMic = true
+        c.gate = s.gate
         if let r = s.reverb, let id = r.room, let k = show.rooms.firstIndex(where: { $0.id == id }) {
             c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB, earlyDB: nil)
         }

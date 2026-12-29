@@ -209,13 +209,11 @@ final class EngineModel: ObservableObject {
         return capture.id
     }
 
-    /// Stores the sources' values again into an existing snapshot, keeping its scope of sources and fields.
+    /// Stores the sources' and rooms' values again into an existing snapshot, keeping exactly its
+    /// scope: the same sources, each with its own fields, and the same rooms.
     func restore(_ snapshot: Snapshot) {
-        let fields = state.map { Array($0.fields(of: snapshot)) } ?? []
-        apply(.captureSnapshot(capture: SnapshotCapture(
-            id: snapshot.id, number: snapshot.number, name: snapshot.name, sources: snapshot.sources.map(\.id),
-            fields: fields.isEmpty ? nil : SnapshotField.allCases.filter(fields.contains),
-            fadeSeconds: snapshot.fadeSeconds, curve: snapshot.curve)))
+        guard let state else { return }
+        apply(.setSnapshot(snapshot: state.updated(snapshot)))
     }
 
     /// Adds a cue at the end of the list for a snapshot; returns its id.

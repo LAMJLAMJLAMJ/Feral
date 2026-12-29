@@ -998,15 +998,16 @@ private struct TimecodeInspector: View {
         Form {
             Section("Clock") {
                 LabeledContent("Follows", value: m.tempo.sync.label + (m.tempo.sync == .ltc ? " on input \(m.tempo.ltcInput ?? 1)" : ""))
-                LabeledContent("Now", value: store.status.timecode ?? Timecode(seconds: store.status.clock).description)
+                LabeledContent("Now", value: store.status.timecode ?? Timecode.label(store.status.clock, fps: m.tempo.fps))
                 LabeledContent("Running", value: store.status.rolling ? "yes" : "no")
+                TimecodeRateControls(model: model, motion: m)
             }
             Section("Timecode triggers") {
                 if m.timecodeTriggers.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(m.timecodeTriggers.sorted { $0.seconds < $1.seconds }) { t in
                     HStack {
-                        Text(Timecode(seconds: t.seconds).description).monospacedDigit()
-                        Text(t.action.description).lineLimit(1)
+                        Text(Timecode.label(t.seconds, fps: m.tempo.fps)).monospacedDigit()
+                        Text(state.describe(t.action)).lineLimit(1)
                         Spacer()
                         Button { model.setMotionTransport(m, triggers: m.timecodeTriggers.filter { $0.id != t.id }) } label: {
                             Image(systemName: "minus.circle")
@@ -1020,15 +1021,21 @@ private struct TimecodeInspector: View {
                     Text("Stop scene").tag(1)
                     Text("GO cue").tag(2)
                     Text("Stop every clip").tag(3)
+                    Text("Recall snapshot").tag(4)
                 }
-                if kind != 3 { TextField(kind == 2 ? "Cue" : "Scene (row)", text: $target) }
+                if kind != 3 { TextField(kind == 2 ? "Cue" : kind == 4 ? "Snapshot" : "Scene (row)", text: $target) }
                 Button("Add trigger") {
-                    guard let s = Timecode.seconds(time, fps: 25) else { model.lastError = "A time is HH:MM:SS:FF (25 fps)"; return }
+                    guard let s = Timecode.seconds(time, fps: m.tempo.fps) else {
+                        model.lastError = "A time is HH:MM:SS:FF (\(m.tempo.fps) fps)"; return
+                    }
                     let action: TriggerAction
                     switch kind {
                     case 0: action = .motion(action: MotionAction(.play, row: target))
                     case 1: action = .motion(action: MotionAction(.stop, row: target))
                     case 2: action = .go(cue: target)
+                    case 4:
+                        guard let snap = state.snapshot(matching: target) else { model.lastError = "No snapshot \(target)"; return }
+                        action = .recall(snapshot: snap.id.uuidString, fadeSeconds: nil)
                     default: action = .motion(action: MotionAction(.stop))
                     }
                     model.setMotionTransport(m, triggers: m.timecodeTriggers + [TimecodeTrigger(seconds: s, action: action)])

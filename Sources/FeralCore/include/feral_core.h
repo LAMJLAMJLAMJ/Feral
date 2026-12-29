@@ -134,14 +134,33 @@ typedef struct feral_comp_band {
     float gain;      // linear, after the band's compressor
 } feral_comp_band;
 
+/// Filter sections on a gate's key (detector) signal: a high-pass and a low-pass.
+#define FERAL_GATE_KEY_SECTIONS 2
+
 /// One input's processing before it reaches any tap or its delay line: delay, trim and polarity,
-/// EQ, then a compressor.
+/// a gate or expander, EQ, then a compressor.
 typedef struct feral_input_params {
     /// Delay in samples (to line a source up with its acoustic sound); changes glide or crossfade
     /// like every other delay (feral_motion_params).
     float delay;
     /// Trim times polarity, linear (-1 inverts); changes ramp over one buffer.
     float trim;
+    /// The gate or expander, after trim and before the EQ. gate_open is the linear level its key
+    /// must reach to open; 0 turns it off. It closes again below gate_close (gate_open or less: the
+    /// hysteresis), once gate_hold samples have passed. Closed, the gain is gate_floor (linear, 0 to
+    /// 1: the range). gate_ratio 0 is a gate; above 0 it is an expander, below gate_open the level
+    /// falling (gate_ratio + 1) dB for every dB in, down to gate_floor. Opening, the gain rises by
+    /// gate_attack (linear per sample, 1 / the attack time); closing, it falls by the factor
+    /// gate_release per sample (gate_floor ^ (1 / the release time)).
+    float gate_open;
+    float gate_close;
+    float gate_floor;
+    float gate_ratio;
+    float gate_attack;
+    float gate_release;
+    float gate_hold;
+    /// Sections on the key only (the sound is not filtered); {1, 0, 0, 0, 0} passes through.
+    feral_biquad gate_key[FERAL_GATE_KEY_SECTIONS];
     /// The EQ bands; {1, 0, 0, 0, 0} passes through. Coefficient changes interpolate over one buffer.
     feral_biquad eq[FERAL_INPUT_EQ_BANDS];
     /// The compressor's threshold as a linear level; 0 turns it off.
@@ -265,6 +284,10 @@ void feral_core_read_meters(feral_core *core, float *input_peak, float *input_rm
 /// Reads each input compressor's deepest gain reduction since the last read, in dB (0 or more;
 /// reading starts it again from 0). Any thread, one reader at a time.
 void feral_core_read_reduction(feral_core *core, float *reduction_db, int inputs);
+
+/// Reads each input gate's deepest gain reduction since the last read, in dB (0 or more, up to its
+/// range; reading starts it again from 0). Any thread, one reader at a time.
+void feral_core_read_gate_reduction(feral_core *core, float *reduction_db, int inputs);
 
 /// Samples the analysis tap keeps (a power of two).
 #define FERAL_ANALYSIS_FRAMES 8192

@@ -242,6 +242,8 @@ struct SidebarView: View {
     let meters: MeterStore
     @Binding var selection: Selection?
     @AppStorage("sidebarTab") private var tab = Tab.cues
+    /// Snapshot safe mode: Update is greyed out everywhere, so no snapshot is overwritten by mistake.
+    @AppStorage("snapshotsSafe") private var snapshotsSafe = false
     /// A source waiting for the person to confirm deleting it.
     @State private var deleting: Source?
     /// Several sources waiting for the person to confirm deleting them.
@@ -282,12 +284,12 @@ struct SidebarView: View {
                         }
                     case .snapshots:
                         ForEach(state.show.snapshots.sorted { $0.number < $1.number }) { snap in
-                            SnapshotRow(snapshot: snap) { model.recall(snap) }
+                            SnapshotRow(snapshot: snap, safe: snapshotsSafe, recall: { model.recall(snap) }, update: { model.restore(snap) })
                                 .tag(Selection.snapshot(snap.id))
                                 .contextMenu {
                                     Button("Recall over \(snap.fadeSeconds.short) s") { model.recall(snap) }
                                     Button("Recall now") { model.recall(snap, fadeSeconds: 0) }
-                                    Button("Update from the sources as they are") { model.restore(snap) }
+                                    Button("Update from the sources as they are") { model.restore(snap) }.disabled(snapshotsSafe)
                                     Button("Add a cue for it") { if let id = model.addCue(for: snap) { selection = .cue(id) } }
                                     Divider()
                                     Button("Delete", role: .destructive) { model.apply(.removeSnapshot(id: snap.id)) }
@@ -521,6 +523,14 @@ struct SidebarView: View {
             case .snapshots:
                 Text("Snapshot")
                 Spacer()
+                Toggle(isOn: $snapshotsSafe) {
+                    Label("Safe", systemImage: snapshotsSafe ? "lock.fill" : "lock.open")
+                }
+                .toggleStyle(.button)
+                .buttonStyle(.borderless)
+                .foregroundStyle(snapshotsSafe ? Color.orange : Color.secondary)
+                .help(snapshotsSafe ? "Safe: snapshots can't be updated (overwritten). Click to allow Update."
+                                    : "Click to make snapshots safe, so Update can't overwrite them")
                 Button { if let id = model.storeSnapshot() { selection = .snapshot(id) } } label: {
                     Label("Store", systemImage: "plus")
                 }
@@ -727,7 +737,10 @@ struct CueRow: View {
 
 struct SnapshotRow: View {
     let snapshot: Snapshot
+    /// Safe mode: Update is greyed out, so the snapshot can't be overwritten.
+    let safe: Bool
     let recall: () -> Void
+    let update: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -738,6 +751,9 @@ struct SnapshotRow: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            Button("Update", action: update).buttonStyle(.borderless).font(.caption)
+                .disabled(safe)
+                .help(safe ? "Safe mode is on: turn it off (lock at the top of the list) to update" : "Store the sources again, keeping this snapshot's scope")
             Button("Recall", action: recall).buttonStyle(.borderless).font(.caption)
         }
         .padding(.vertical, 2)
