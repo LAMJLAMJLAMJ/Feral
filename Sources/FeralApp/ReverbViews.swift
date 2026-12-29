@@ -30,6 +30,8 @@ struct ReverbSection: View {
     @ObservedObject var model: EngineModel
     let state: ShowState
     let source: Source
+    /// More sources a change also goes to (a multiple selection); `source` is the one shown.
+    var also: [UUID] = []
 
     var body: some View {
         let r = source.reverb ?? .off
@@ -63,9 +65,12 @@ struct ReverbSection: View {
     }
 
     private func set(_ change: (inout SourceReverb) -> Void) {
-        var r = source.reverb ?? SourceReverb(room: nil)
-        change(&r)
-        model.update(source.id, SourceValues(reverb: r))
+        // Each source keeps its other reverb settings; only the one changed is set on all.
+        model.updateEach([source.id] + also) { s in
+            var r = s.reverb ?? SourceReverb(room: nil)
+            change(&r)
+            return SourceValues(reverb: r)
+        }
     }
 }
 

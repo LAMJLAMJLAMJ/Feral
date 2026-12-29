@@ -306,11 +306,13 @@ struct LiveEQControls: View {
     @ObservedObject var model: EngineModel
     @ObservedObject var spectrum: SpectrumStore
     let source: Source
+    /// More sources that get the same EQ (a multiple selection).
+    var also: [UUID] = []
 
     var body: some View {
         let live = model.state?.source(source.id) ?? source
-        EQControls(eq: live.eq ?? .flat, spectrum: spectrum.spectrum(input: live.input)) {
-            model.update(source.id, SourceValues(eq: $0))
+        EQControls(eq: live.eq ?? .flat, spectrum: spectrum.spectrum(input: live.input)) { eq in
+            model.updateEach([source.id] + also) { _ in SourceValues(eq: eq) }
         }
         .modifier(AnalysesInput(model: model, input: live.input))
     }
@@ -377,13 +379,15 @@ struct LiveCompressorControls: View {
     @ObservedObject var meters: MeterStore
     @ObservedObject var spectrum: SpectrumStore
     let source: Source
+    /// More sources that get the same compressor (a multiple selection).
+    var also: [UUID] = []
 
     var body: some View {
         let live = model.state?.source(source.id) ?? source
         CompressorControls(compressor: live.compressor ?? .off, reduction: meters.reduction(input: live.input),
                            bandReduction: meters.bandReduction(input: live.input),
-                           spectrum: spectrum.spectrum(input: live.input)) {
-            model.update(source.id, SourceValues(compressor: $0))
+                           spectrum: spectrum.spectrum(input: live.input)) { c in
+            model.updateEach([source.id] + also) { _ in SourceValues(compressor: c) }
         }
         .modifier(AnalysesInput(model: model, input: live.input))
     }

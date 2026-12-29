@@ -98,6 +98,9 @@ struct ContentView: View {
     @ObservedObject var model: EngineModel
     @Environment(\.openWindow) private var openWindow
     @State private var selection: Selection?
+    /// The sources or speakers selected when there are more than one (⌘-click or ⇧-click in the list
+    /// or on the plan); otherwise `selection` is it.
+    @State private var multiple: Set<Selection> = []
     @State private var moveSpeakers = false
     @AppStorage("showMeters") private var showMeters = true
     @AppStorage("showMixer") private var showMixer = false
@@ -106,7 +109,7 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(model: model, meters: model.meters, selection: $selection)
+            SidebarView(model: model, meters: model.meters, selection: $selection, multiple: $multiple)
                 .navigationSplitViewColumnWidth(min: 270, ideal: 310, max: 420)
         } detail: {
             // The inspector is a plain column beside the plan: SwiftUI's .inspector inside a
@@ -117,7 +120,7 @@ struct ContentView: View {
                     Divider()
                     Group {
                         if let state = model.state {
-                            InspectorView(model: model, meters: model.meters, state: state, selection: $selection)
+                            InspectorView(model: model, meters: model.meters, state: state, selection: $selection, multiple: $multiple)
                         } else {
                             Text("Not connected").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -167,6 +170,22 @@ struct ContentView: View {
         }
         .modifier(ServiceAlert(service: model.service))
         .modifier(DeviceSwitchConfirmation(model: model))
+        .onChange(of: selection) { _, new in
+            // Something picked on its own (the plan, the mixer) ends a multiple selection.
+            if let new, !multiple.contains(new) { multiple = [] }
+        }
+        .onChange(of: presentIDs) { _, _ in
+            // Deleted things leave the selection.
+            guard let state = model.state, !multiple.isEmpty else { return }
+            let kept = multiple.filter { s in
+                switch s {
+                case .source(let id): return state.source(id) != nil
+                case .speaker(let id): return state.speaker(id) != nil
+                default: return true
+                }
+            }
+            if kept != multiple { multiple = kept.count > 1 ? kept : [] }
+        }
     }
 
     @ViewBuilder
@@ -177,7 +196,7 @@ struct ContentView: View {
                 MeterBridge(meters: model.meters, state: state, selection: $selection, shown: $showMeters)
                 Divider()
                 HStack(spacing: 0) {
-                    PlanView(model: model, meters: model.meters, state: state, selection: $selection, moveSpeakers: moveSpeakers)
+                    PlanView(model: model, meters: model.meters, state: state, selection: $selection, multiple: $multiple, moveSpeakers: moveSpeakers)
                     Divider()
                     ElevationView(model: model, meters: model.meters, state: state, selection: $selection,
                                   moveSpeakers: moveSpeakers, shown: $showHeight)
@@ -196,6 +215,12 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// Every source and speaker, so a deletion is noticed.
+    private var presentIDs: [UUID] {
+        guard let state = model.state else { return [] }
+        return state.show.sources.map(\.id) + state.system.speakers.map(\.id)
     }
 
     private var subtitle: String {
@@ -217,7 +242,7 @@ struct SidebarView: View {
     @State private var deletingSpeakers: [Speaker] = []
     @State private var deletingGroup: SpeakerGroup?
     /// The rows selected when there are more than one (⌘-click or ⇧-click); otherwise `selection` is it.
-    @State private var multiple: Set<Selection> = []
+    @Binding var multiple: Set<Selection>
 
     enum Tab: String, CaseIterable {
         case cues = "Cues", snapshots = "Snapshots", sources = "Sources", speakers = "Speakers", rooms = "Rooms"
@@ -396,10 +421,6 @@ struct SidebarView: View {
             Button("Cancel", role: .cancel) { deletingGroup = nil }
         } message: {
             Text("Every source's send to it goes too, also in snapshots. Its speakers stay.")
-        }
-        .onChange(of: selection) { _, new in
-            // Something picked elsewhere (the plan, the mixer) ends a multiple selection.
-            if let new, !multiple.contains(new) { multiple = [] }
         }
     }
 

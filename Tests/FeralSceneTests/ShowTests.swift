@@ -434,6 +434,12 @@ final class ShowTests: XCTestCase {
         var moved = state.system.speakers[0]
         moved.position.x = -5
         XCTAssertEqual(try state.apply(.setSpeaker(speaker: moved)), .layout(crossfade: false))
+        var a = state.system.speakers[1], b = state.system.speakers[2]
+        a.delayMS = 3; b.delayMS = 3; b.mute = true
+        XCTAssertEqual(try state.apply(.setSpeakers(speakers: [a, b])), .layout(crossfade: false))
+        XCTAssertEqual(state.speaker(a.id)?.delayMS, 3)
+        XCTAssertEqual(state.speaker(b.id)?.mute, true)
+        XCTAssertEqual(try state.apply(.setSpeakers(speakers: [])), .none)
         XCTAssertEqual(try state.apply(.removeGroup(id: state.show.groups[1].id)), .layout(crossfade: true))
         XCTAssertTrue(state.show.sources.allSatisfy { $0.sends.allSatisfy { s in state.group(s.group) != nil } },
                       "removing a group removes the sends to it")
