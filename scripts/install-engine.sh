@@ -1,6 +1,10 @@
 #!/bin/bash
-# Builds the engine and installs it as a launchd agent that starts at login and restarts itself if it
-# crashes. Run it again after pulling changes to update the engine.
+# Builds the engine and installs it as a launchd agent that restarts itself if it crashes, and starts
+# it now. Run it again after pulling changes to update the engine.
+#
+# It does not start at login unless that was turned on (Engine > Start engine at login in the app, or
+# ./scripts/engine.sh login on), which writes the file start-at-login next to engine.json. A reinstall
+# keeps that choice; without the file, login start is turned off, also on an older install.
 #
 #   ./scripts/install-engine.sh                  install or update
 #   ./scripts/install-engine.sh "MADIface XT"    and, on first install, set the audio device
@@ -13,6 +17,7 @@ LOGS="$HOME/Library/Logs/Feral"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 ENGINE="$DEST/FeralEngine.app/Contents/MacOS/feral-engine"
 DOMAIN="gui/$(id -u)"
+LOGIN_FLAG="$DEST/start-at-login"
 
 ./scripts/build-engine-app.sh
 
@@ -35,14 +40,22 @@ fi
 
 sed -e "s|@ENGINE@|$ENGINE|" -e "s|@LOGS@|$LOGS|" launchd/local.feral.engine.plist > "$PLIST"
 plutil -lint "$PLIST" >/dev/null
-# A service that was disabled (launchctl disable) refuses to load with the same error.
+# A service that was disabled (launchctl disable) refuses to load with the same error, so enable it to
+# load it. Disabling it again afterwards leaves it running (and restarted after a crash) but keeps
+# launchd from starting it at the next login.
 launchctl enable "$DOMAIN/$LABEL"
 if ! launchctl bootstrap "$DOMAIN" "$PLIST"; then
     echo "Retrying in 2 s..."
     sleep 2
     launchctl bootstrap "$DOMAIN" "$PLIST"
 fi
+if [ -f "$LOGIN_FLAG" ]; then
+    LOGIN="starts at login (turn off: ./scripts/engine.sh login off)"
+else
+    launchctl disable "$DOMAIN/$LABEL"
+    LOGIN="does not start at login (turn on: ./scripts/engine.sh login on)"
+fi
 
-echo "feral-engine is running under launchd as $LABEL."
+echo "feral-engine is running under launchd as $LABEL. It $LOGIN."
 echo "  Settings: $DEST/engine.json   (./scripts/engine.sh reload after editing)"
 echo "  Log:      $LOGS/feral-engine.log   (./scripts/engine.sh log)"
