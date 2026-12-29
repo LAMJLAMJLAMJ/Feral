@@ -55,14 +55,16 @@ final class ReverbTests: XCTestCase {
         return (2 * Double(t35 - t5) / rate, total)
     }
 
-    func testTheTailDecaysAtItsRT60AndKeepsItsEnergy() throws {
+    func testTheTailDecaysAtItsRT60AndStartsAtTheSameLevel() throws {
         for decay in [0.5, 2.0, 8.0] {
             let core = RenderCore(sampleRate: rate)
             try core.publish(roomState(outputs: 4, decay: decay))
             let y = impulse(core, outputs: 4, seconds: decay * 1.5 + 0.5)
             let (rt, energy) = rt60(y)
             XCTAssertEqual(rt, decay, accuracy: decay * 0.08, "decay \(decay) s")
-            XCTAssertEqual(energy, 1, accuracy: 0.15, "the tail holds the send's energy (decay \(decay) s)")
+            // It starts at the same level whatever the decay, so a longer tail holds more: the send's
+            // energy at 2 s, twice that at 4 s.
+            XCTAssertEqual(energy / (decay / 2), 1, accuracy: 0.15, "the tail's energy grows with its decay (decay \(decay) s)")
         }
     }
 

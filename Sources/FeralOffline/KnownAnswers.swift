@@ -386,9 +386,10 @@ public enum KnownAnswers {
             let y = play(core, outputs: 4, length: Int((rt * 1.5 + 0.5) * rate)) { $0 == 0 ? 1 : 0 }
             let d = decay(y)
             pairs.append(("RT60 \(rt) s:", d.rt / rt, 1))
-            pairs.append(("energy:", d.energy, 1))
+            pairs.append(("energy per 2 s of decay:", d.energy / (rt / 2), 1))
         }
-        // Within 8 % of the decay asked for, and the tail holds the send's energy within 15 %.
+        // Within 8 % of the decay asked for, and the tail holds the send's energy times the decay over
+        // 2 s (it starts at the same level whatever the decay) within 15 %.
         return check("Room tail: RT60 at 0.5, 2 and 8 s (as a ratio) and energy", pairs, tolerance: 0.15)
     }
 

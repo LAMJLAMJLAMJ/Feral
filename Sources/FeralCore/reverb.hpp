@@ -53,6 +53,29 @@ public:
         updateTargets(p);
         const float inv = 1.0f / static_cast<float>(frames);
 
+        // Line lengths: each glides towards its target, most of the way in about half a second (a
+        // new size is heard at once, not over many seconds), never faster than 5 % (so the tail's
+        // pitch bends by less than a semitone while it moves), and wanders by the modulation.
+        double d0[N], d1[N];
+        const double reach = 1.0 - std::exp(-static_cast<double>(frames) / (0.15 * fs));
+        const double glide = 0.05 * frames;
+        const double depth = depthFor(p.modulation);
+        for (int j = 0; j < N; ++j) {
+            const double from = length[j];
+            const double gap = targetLength[j] - length[j];
+            length[j] = std::fabs(gap) < 0.01 ? targetLength[j] : length[j] + std::clamp(gap * reach, -glide, glide);
+            const double m0 = depthNow * std::sin(phase[j]);
+            phase[j] += 2 * M_PI * rate[j] * frames / fs;
+            if (phase[j] > 2 * M_PI) phase[j] -= 2 * M_PI;
+            const double m1 = depth * std::sin(phase[j]);
+            d0[j] = from + depthNow + m0;
+            d1[j] = length[j] + depth + m1;
+            // Each line's decay follows its length as it is now, so the decay time is right while the
+            // lengths move.
+            for (int b = 0; b < 3; ++b) targetGain[j][b] = static_cast<float>(std::exp(decayRate[b] * length[j]));
+        }
+        depthNow = depth;
+
         // The decay gains and the input gain move a little towards their targets each block (about
         // 50 ms to settle), so a new decay never clicks.
         const float a = 1.0f - std::exp(-static_cast<float>(frames) / static_cast<float>(0.05 * fs));
@@ -60,21 +83,6 @@ public:
             for (int b = 0; b < 3; ++b) gain[j][b] += a * (targetGain[j][b] - gain[j][b]);
         inputGain += a * (targetInputGain - inputGain);
         diffusion += a * (targetDiffusion - diffusion);
-
-        // Line lengths: each glides towards its target (0.5 % at most), and wanders by the modulation.
-        double d0[N], d1[N];
-        const double glide = 0.005 * frames;
-        const double depth = depthFor(p.modulation);
-        for (int j = 0; j < N; ++j) {
-            const double m0 = depthNow * std::sin(phase[j]);
-            length[j] += std::clamp(targetLength[j] - length[j], -glide, glide);
-            phase[j] += 2 * M_PI * rate[j] * frames / fs;
-            if (phase[j] > 2 * M_PI) phase[j] -= 2 * M_PI;
-            const double m1 = depth * std::sin(phase[j]);
-            d0[j] = length[j] + depthNow + m0;
-            d1[j] = length[j] + depth + m1;
-        }
-        depthNow = depth;
 
         // Pre-delay: write the block, then read it back at the pre-delay (crossfading to a new one).
         const uint32_t preMask = preSize - 1;
@@ -180,6 +188,7 @@ public:
 
 private:
     static constexpr float kScale = 0.25f; // 1 / sqrt(N): makes the Hadamard matrix orthonormal
+    static constexpr double kReferenceDecay = 2.0; // seconds: the decay whose tail holds the input's energy
 
     double fs;
     uint32_t lineSize = 0, preSize = 0;
@@ -193,6 +202,7 @@ private:
     double rate[N] = {}, phase[N] = {};
     double depthNow = 0;
     float gain[N][3] = {}, targetGain[N][3] = {};
+    double decayRate[3] = {}; // ln of the gain per sample of line, per band
     float inputGain = 0, targetInputGain = 0;
     float diffusion = 0, targetDiffusion = 0;
     float lp1[N] = {}, lp2[N] = {}, lp1a[N] = {}, lp2a[N] = {};
@@ -280,13 +290,19 @@ private:
                 const double rt = std::clamp<double>(std::isfinite(p.decay[b]) ? p.decay[b] : 2, 0.1, 30);
                 // RT60: 60 dB down after rt seconds, so each pass of length L loses 60 L / (rt fs) dB.
                 targetGain[j][b] = static_cast<float>(std::pow(10.0, -3.0 * targetLength[j] / (rt * fs)));
+                decayRate[b] = -3.0 * std::log(10.0) / (rt * fs);
             }
             meanSquare += targetGain[j][1] * targetGain[j][1];
         }
         meanSquare /= N;
-        // The tail's total energy is about the input's: each pass keeps g² of it, so the whole tail
-        // holds g² / (1 - g²) of what goes in; the input is scaled by the square root of the inverse.
-        targetInputGain = static_cast<float>(std::sqrt(std::max(1e-6, (1 - meanSquare) / meanSquare)) * kScale);
+        // The tail starts at the same level whatever its decay, as in a real room, where a longer
+        // reverberation time means more reverberant sound: a 2 s tail's total energy is about the
+        // input's, a 4 s one's twice that. (Each pass keeps g² of it, so the whole tail holds
+        // g² / (1 - g²) of what goes in; the input is scaled by the square root of the inverse.)
+        // Were the energy kept the same instead, a longer decay would start quieter, and turning
+        // the decay up would mostly make the reverb fainter while music plays.
+        const double rt = std::clamp<double>(std::isfinite(p.decay[1]) ? p.decay[1] : 2, 0.1, 30);
+        targetInputGain = static_cast<float>(std::sqrt(std::max(1e-6, (1 - meanSquare) / meanSquare) * rt / kReferenceDecay) * kScale);
         auto coefficient = [&](float hz, float fallback) {
             const double f = std::clamp<double>(std::isfinite(hz) && hz > 0 ? hz : fallback, 10, 0.45 * fs);
             return static_cast<float>(1 - std::exp(-2 * M_PI * f / fs));
