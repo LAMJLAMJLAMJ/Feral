@@ -81,6 +81,13 @@ public struct EngineConfig: Codable, Equatable {
     public var monitor: MonitorSettings?
     /// The reverb's rooms (set from the show; not in engine.json).
     public var rooms: [RoomConfig] = []
+    /// The most a room mic sends to its room's tail, in dB: its reverb send is held at or below it,
+    /// so the send fader can't push the loop of mics, rooms and speakers past it. It doesn't know the
+    /// loop's real gain (the mic's trim and gain still count); measuring that comes later.
+    public var roomMicMaxSendDB: Double = 0
+    /// The virtual venue, a test mode that simulates the room around the room mics (see
+    /// VirtualVenueSettings); none is off.
+    public var virtualVenue: VirtualVenueSettings?
 
     public init(device: String? = nil, sampleRate: Double = 48_000, bufferFrames: Int = 64,
                 inputs: Int = 128, outputs: Int = 128, firstInputChannel: Int = 1, firstOutputChannel: Int = 1,
@@ -129,7 +136,8 @@ public struct EngineConfig: Codable, Equatable {
         case device, sampleRate, bufferFrames, inputs, outputs, firstInputChannel, firstOutputChannel, inputPatch, outputPatch, routes,
              refuseAggregateDevices, testSignal, testSignalDB, testSignalHz, speakers, groups, sources, lfeOutputs,
              airTemperatureC, delayGlidePercent, delayJumpMS, delayCrossfadeMS, groupCrossfadeMS, testMotion, show,
-             controlAddress, controlPort, oscAddress, oscPort, midi, midiInputs, renderThreads, monitor
+             controlAddress, controlPort, oscAddress, oscPort, midi, midiInputs, renderThreads, monitor, roomMicMaxSendDB,
+             virtualVenue
     }
 
     /// Every key is optional in the file; missing ones take the defaults above.
@@ -169,6 +177,8 @@ public struct EngineConfig: Codable, Equatable {
         midiInputs = try c.decodeIfPresent([String].self, forKey: .midiInputs)
         renderThreads = try c.decodeIfPresent(Int.self, forKey: .renderThreads)
         monitor = try c.decodeIfPresent(MonitorSettings.self, forKey: .monitor)
+        roomMicMaxSendDB = try c.decodeIfPresent(Double.self, forKey: .roomMicMaxSendDB) ?? d.roomMicMaxSendDB
+        virtualVenue = try c.decodeIfPresent(VirtualVenueSettings.self, forKey: .virtualVenue)
     }
 
     /// True when sources are rendered to speaker groups, rather than only the fixed routing played.
@@ -258,6 +268,8 @@ public struct EngineConfig: Codable, Equatable {
             }
         }
         guard testSignalDB <= 0 else { throw ConfigError("testSignalDB must be 0 or below") }
+        guard roomMicMaxSendDB.isFinite, roomMicMaxSendDB <= 0 else { throw ConfigError("roomMicMaxSendDB must be 0 or below") }
+        try virtualVenue?.check()
         guard testSignalHz >= 10, testSignalHz <= 20_000 else { throw ConfigError("testSignalHz must be from 10 to 20000") }
         guard (1...65_535).contains(controlPort) else { throw ConfigError("controlPort must be from 1 to 65535") }
         guard !controlAddress.isEmpty else { throw ConfigError("controlAddress must be an IP address such as 127.0.0.1") }

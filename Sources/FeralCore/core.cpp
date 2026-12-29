@@ -2,6 +2,7 @@
 #include "render_state.hpp"
 #include "binaural.hpp"
 #include "reverb.hpp"
+#include "venue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -510,6 +511,30 @@ struct feral_core {
     bool soloAny = false;
 
     DelayLine reflectionLine(int in) { return {reflectionLines + static_cast<size_t>(in) * (lineMask + 1), lineMask}; }
+
+    // The virtual venue, handed over like the monitor. Its history: every output after its
+    // processing and every raw input, in rings indexed by venueClock (samples since the core was
+    // made); samples older than venueStart were never written for this run and read as silence.
+    std::atomic<feral_venue *> venueLatest{nullptr};
+    std::atomic<uint64_t> venueAcknowledged{0};
+    std::atomic<int> venueMics{0};
+    std::vector<feral_venue *> venues; // control side, oldest first
+    uint64_t nextVenue = 1;
+    feral_venue *venue = nullptr;      // audio thread: the one playing (null or no mics: off)
+    float *venueOutputs = nullptr;     // FERAL_MAX_CHANNELS rings
+    float *venueInputs = nullptr;      // FERAL_MAX_CHANNELS rings
+    uint32_t venueMask = 0;
+    uint64_t venueClock = 0;
+    uint64_t venueStart = 0;
+    bool venueRunning = false;
+    feral::RoomRuntime *venueRoom = nullptr;
+    float *venueRoomIn = nullptr;      // one block
+    float *venueRoomLines = nullptr;   // FERAL_ROOM_LINES blocks
+    float *venueMicSignals = nullptr;  // FERAL_VENUE_MAX_MICS blocks
+    const float *venueReplace[FERAL_MAX_CHANNELS] = {}; // this block's mic signal per input, or null
+
+    float *venueOutputRing(int out) { return venueOutputs + static_cast<size_t>(out) * (venueMask + 1); }
+    float *venueInputRing(int in) { return venueInputs + static_cast<size_t>(in) * (venueMask + 1); }
 };
 
 namespace {
@@ -572,6 +597,15 @@ feral_core *feral_core_create(double sample_rate) {
     core->reflectionScratch = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_MAX_FRAMES, sizeof(float)));
     core->busScratch = static_cast<float *>(std::calloc(static_cast<size_t>(kBuses) * FERAL_MAX_FRAMES, sizeof(float)));
     for (auto &f : core->reflectionFilter) f = ReflectionFilter{{kFlat, kFlat}, {}, {}, false};
+    uint32_t venueLength = 1;
+    while (venueLength < FERAL_VENUE_MAX_DELAY * core->sampleRate + 2 * FERAL_MAX_FRAMES + 8) venueLength <<= 1;
+    core->venueMask = venueLength - 1;
+    core->venueOutputs = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * venueLength, sizeof(float)));
+    core->venueInputs = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * venueLength, sizeof(float)));
+    core->venueRoom = new feral::RoomRuntime(core->sampleRate);
+    core->venueRoomIn = static_cast<float *>(std::calloc(FERAL_MAX_FRAMES, sizeof(float)));
+    core->venueRoomLines = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_ROOM_LINES) * FERAL_MAX_FRAMES, sizeof(float)));
+    core->venueMicSignals = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_VENUE_MAX_MICS) * FERAL_MAX_FRAMES, sizeof(float)));
     return core;
 }
 
@@ -621,6 +655,13 @@ void feral_core_destroy(feral_core *core) {
     for (RenderState *s : core->published) delete s;
     for (feral_monitor *m : core->monitors) delete m;
     delete core->binaural;
+    for (feral_venue *v : core->venues) delete v;
+    std::free(core->venueOutputs);
+    std::free(core->venueInputs);
+    delete core->venueRoom;
+    std::free(core->venueRoomIn);
+    std::free(core->venueRoomLines);
+    std::free(core->venueMicSignals);
     std::free(core->lineMemory);
     std::free(core->inputScratch);
     for (auto *room : core->rooms) delete room;
@@ -774,6 +815,13 @@ size_t feral_core_collect(feral_core *core) {
     while (old + 1 < monitors.size() && monitors[old]->sequence < monitorInUse) ++old;
     for (size_t i = 0; i < old; ++i) delete monitors[i];
     monitors.erase(monitors.begin(), monitors.begin() + static_cast<std::ptrdiff_t>(old));
+
+    const uint64_t venueInUse = core->venueAcknowledged.load(std::memory_order_acquire);
+    auto &venues = core->venues;
+    size_t oldVenues = 0;
+    while (oldVenues + 1 < venues.size() && venues[oldVenues]->sequence < venueInUse) ++oldVenues;
+    for (size_t i = 0; i < oldVenues; ++i) delete venues[i];
+    venues.erase(venues.begin(), venues.begin() + static_cast<std::ptrdiff_t>(oldVenues));
     return freeable;
 }
 
@@ -824,6 +872,14 @@ void feral_core_audio_detached(feral_core *core) {
     // Nothing reads the older states now; the newest stays for the next start.
     core->acknowledged.store(newest ? newest->sequence : 0, std::memory_order_release);
     core->binauralRunning = false;
+    // The venue starts again from silence.
+    core->venueStart = core->venueClock;
+    core->venueRoom->stop();
+    core->venueRunning = false;
+    if (feral_venue *v = core->venueLatest.load(std::memory_order_acquire)) {
+        core->venueAcknowledged.store(v->sequence, std::memory_order_release);
+        core->venue = v;
+    }
     if (feral_monitor *m = core->monitorLatest.load(std::memory_order_acquire)) {
         core->monitorAcknowledged.store(m->sequence, std::memory_order_release);
         core->monitorSeen = m->sequence;
@@ -875,6 +931,82 @@ int feral_monitor_add_speaker(feral_monitor *monitor, int output, float gain, in
 }
 
 void feral_monitor_destroy(feral_monitor *monitor) { delete monitor; }
+
+feral_venue *feral_venue_create(void) { return new feral_venue; }
+
+int feral_venue_add_mic(feral_venue *venue, int input) {
+    if (!venue || input < 0 || input >= FERAL_MAX_CHANNELS || venue->isMic[input]) return -1;
+    if (venue->mics.size() >= static_cast<size_t>(FERAL_VENUE_MAX_MICS)) return -1;
+    venue->isMic[input] = true;
+    venue->mics.push_back(feral_venue::Mic{input, {}, {}});
+    return static_cast<int>(venue->mics.size()) - 1;
+}
+
+static bool venuePath(feral_venue *venue, int mic, int channel, float gain, float delay) {
+    return venue && mic >= 0 && mic < static_cast<int>(venue->mics.size()) && channel >= 0 && channel < FERAL_MAX_CHANNELS &&
+           std::isfinite(gain) && std::isfinite(delay) && delay >= 0;
+}
+static uint32_t venueDelay(float delay) {
+    // Clamped to the longest delay at 192 kHz; the core clamps again to its own rate.
+    return static_cast<uint32_t>(std::lround(std::min(delay, static_cast<float>(FERAL_VENUE_MAX_DELAY * 192000))));
+}
+
+int feral_venue_add_speaker_path(feral_venue *venue, int mic, int output, float gain, float delay) {
+    if (!venuePath(venue, mic, output, gain, delay)) return -1;
+    venue->mics[static_cast<size_t>(mic)].speakers.push_back({output, gain, venueDelay(delay)});
+    venue->outputsHeard = std::max(venue->outputsHeard, output + 1);
+    if (std::find(venue->speakers.begin(), venue->speakers.end(), output) == venue->speakers.end()) {
+        venue->speakers.push_back(output);
+    }
+    return 0;
+}
+
+int feral_venue_add_performer_path(feral_venue *venue, int mic, int input, float gain, float delay) {
+    if (!venuePath(venue, mic, input, gain, delay)) return -1;
+    if (venue->isMic[input]) return 0;
+    venue->mics[static_cast<size_t>(mic)].performers.push_back({input, gain, venueDelay(delay)});
+    venue->inputsHeard = std::max(venue->inputsHeard, input + 1);
+    if (std::find(venue->performers.begin(), venue->performers.end(), input) == venue->performers.end()) {
+        venue->performers.push_back(input);
+    }
+    return 0;
+}
+
+void feral_venue_set_room(feral_venue *venue, const feral_room_params *room, float speaker_gain, float performer_gain,
+                          float mic_gain) {
+    if (!venue || !room) return;
+    venue->room = *room;
+    auto finite = [](float g) { return std::isfinite(g) ? g : 0.0f; };
+    venue->roomSpeakerGain = finite(speaker_gain);
+    venue->roomPerformerGain = finite(performer_gain);
+    venue->roomMicGain = finite(mic_gain);
+}
+
+void feral_venue_destroy(feral_venue *venue) { delete venue; }
+
+void feral_core_set_venue(feral_core *core, feral_venue *venue) {
+    if (!venue) venue = new feral_venue;
+    std::lock_guard<std::mutex> lock(core->controlMutex);
+    // A performer added before its input became a mic is dropped: a mic never hears itself directly.
+    for (auto &m : venue->mics) {
+        m.performers.erase(std::remove_if(m.performers.begin(), m.performers.end(),
+                                          [&](const feral_venue::Path &p) { return venue->isMic[p.channel]; }),
+                           m.performers.end());
+    }
+    venue->performers.erase(std::remove_if(venue->performers.begin(), venue->performers.end(),
+                                           [&](int in) { return venue->isMic[in]; }),
+                            venue->performers.end());
+    const uint32_t longest = static_cast<uint32_t>(FERAL_VENUE_MAX_DELAY * core->sampleRate);
+    for (auto &m : venue->mics) {
+        for (auto &p : m.speakers) p.delay = std::min(p.delay, longest);
+        for (auto &p : m.performers) p.delay = std::min(p.delay, longest);
+    }
+    venue->sequence = core->nextVenue++;
+    core->venues.push_back(venue);
+    core->venueLatest.store(venue, std::memory_order_release);
+}
+
+int feral_core_venue_mics(const feral_core *core) { return core->venueMics.load(std::memory_order_relaxed); }
 
 void feral_core_set_monitor(feral_core *core, feral_monitor *monitor) {
     if (!monitor) return;
@@ -1756,6 +1888,88 @@ void renderMonitor(feral_core *core, float *const *outputs, int rendered, int fr
     b.process(*m, core->monitorSignals, frames, left, right);
 }
 
+// The virtual venue, before the inputs are processed: picks up a new venue, keeps the performers'
+// raw inputs, and works out what each mic hears this block (venueReplace then stands in for the
+// mics' inputs).
+void venueBeforeInputs(feral_core *core, const float *const *inputs, int num_inputs, const float *test, int frames) {
+    feral_venue *v = core->venueLatest.load(std::memory_order_acquire);
+    if (v != core->venue) {
+        core->venue = v;
+        if (v) core->venueAcknowledged.store(v->sequence, std::memory_order_release);
+    }
+    std::fill(core->venueReplace, core->venueReplace + FERAL_MAX_CHANNELS, nullptr);
+    const bool on = v && !v->mics.empty();
+    core->venueMics.store(on ? static_cast<int>(v->mics.size()) : 0, std::memory_order_relaxed);
+    if (!on) {
+        if (core->venueRunning) core->venueRoom->stop();
+        core->venueRunning = false;
+        return;
+    }
+    if (!core->venueRunning) {
+        // Nothing older than now was kept for this run: it reads as silence.
+        core->venueStart = core->venueClock;
+        core->venueRunning = true;
+    }
+    const uint64_t now = core->venueClock, start = core->venueStart;
+    const uint32_t mask = core->venueMask;
+    for (int in : v->performers) {
+        const float *x = in == 0 && test ? test : (in < num_inputs ? inputs[in] : nullptr);
+        float *ring = core->venueInputRing(in);
+        for (int n = 0; n < frames; ++n) ring[(now + static_cast<uint64_t>(n)) & mask] = x ? x[n] : 0.0f;
+    }
+    // Adds gain times a ring, delay samples ago, to y: only samples written since the venue started.
+    auto add = [&](float *y, const float *ring, uint64_t delay, float gain) {
+        const uint64_t first = start + delay; // the first time whose delayed sample was written
+        const int n0 = first <= now ? 0 : static_cast<int>(std::min<uint64_t>(first - now, static_cast<uint64_t>(frames)));
+        for (int n = n0; n < frames; ++n) y[n] += gain * ring[(now + static_cast<uint64_t>(n) - delay) & mask];
+    };
+    // The speakers are heard a buffer late, like a real interface's round trip (which adds more):
+    // their output for this block is not rendered yet.
+    const uint64_t late = static_cast<uint64_t>(frames);
+
+    const bool roomOn = v->room.on != 0;
+    if (roomOn) {
+        float *x = core->venueRoomIn;
+        std::fill(x, x + frames, 0.0f);
+        for (int out : v->speakers) add(x, core->venueOutputRing(out), late, v->roomSpeakerGain);
+        for (int in : v->performers) add(x, core->venueInputRing(in), 0, v->roomPerformerGain);
+        float *lines[FERAL_ROOM_LINES];
+        for (int j = 0; j < FERAL_ROOM_LINES; ++j) lines[j] = core->venueRoomLines + static_cast<size_t>(j) * FERAL_MAX_FRAMES;
+        core->venueRoom->process(v->room, x, lines, frames);
+    } else {
+        core->venueRoom->stop();
+    }
+    for (size_t m = 0; m < v->mics.size(); ++m) {
+        const feral_venue::Mic &mic = v->mics[m];
+        float *y = core->venueMicSignals + m * FERAL_MAX_FRAMES;
+        std::fill(y, y + frames, 0.0f);
+        for (const auto &p : mic.speakers) add(y, core->venueOutputRing(p.channel), p.delay + late, p.gain);
+        for (const auto &p : mic.performers) add(y, core->venueInputRing(p.channel), p.delay, p.gain);
+        if (roomOn) {
+            // Each mic its own line (7 is prime to the line count, so neighbours differ).
+            const float *line = core->venueRoomLines + static_cast<size_t>((m * 7 + 3) % FERAL_ROOM_LINES) * FERAL_MAX_FRAMES;
+            for (int n = 0; n < frames; ++n) y[n] += v->roomMicGain * line[n];
+        }
+        // A simulated mic clips at +12 dBFS, so a loop that feeds back stays loud but finite.
+        for (int n = 0; n < frames; ++n) y[n] = std::clamp(y[n], -4.0f, 4.0f);
+        core->venueReplace[mic.input] = y;
+    }
+}
+
+// The virtual venue, once the outputs are final: keeps the speakers' outputs for the mics.
+void venueAfterOutputs(feral_core *core, float *const *outputs, int rendered, int frames) {
+    if (core->venueRunning && core->venue) {
+        const uint64_t now = core->venueClock;
+        const uint32_t mask = core->venueMask;
+        for (int out : core->venue->speakers) {
+            const float *x = out < rendered ? outputs[out] : nullptr;
+            float *ring = core->venueOutputRing(out);
+            for (int n = 0; n < frames; ++n) ring[(now + static_cast<uint64_t>(n)) & mask] = x ? x[n] : 0.0f;
+        }
+    }
+    core->venueClock += static_cast<uint64_t>(frames);
+}
+
 void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, float *const *outputs,
                  int num_outputs, int frames) {
     RenderState *previous = core->current;
@@ -1771,7 +1985,9 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
     }
 
     const float *test = generateTestSignal(core, frames);
+    venueBeforeInputs(core, inputs, num_inputs, test, frames);
     auto input = [&](int in) -> const float * {
+        if (core->venueReplace[in]) return core->venueReplace[in];
         if (in == 0 && test) return test;
         return in < num_inputs ? inputs[in] : nullptr;
     };
@@ -1880,6 +2096,7 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
         }
     }
     renderMonitor(core, outputs, rendered, frames, block, lines);
+    venueAfterOutputs(core, outputs, rendered, frames);
     core->writeIndex = block + static_cast<uint32_t>(frames);
     core->activeTaps.store(active, std::memory_order_relaxed);
 

@@ -92,12 +92,18 @@ public struct Source: Codable, Equatable, Identifiable {
     public var distance: SourceDistance?
     /// The room it plays into, its send to the room's tail and its early reflections (off when none).
     public var reverb: SourceReverb?
+    /// A room microphone (active acoustics): it is never played on the speakers, only into its
+    /// room's tail at its reverb send (capped by engine.json's roomMicMaxSendDB), with no early
+    /// reflections and no distance modelling. Its position is where the mic hangs (the virtual
+    /// venue hears the room from there).
+    public var roomMic: Bool
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, input: Int, position: Position, gainDB: Double = 0,
                 mute: Bool = false, width: Double = 0, colour: String? = nil, sends: [GroupSend] = [], lfeDB: Double? = nil,
                 eq: SourceEQ? = nil, compressor: Compressor? = nil, trimDB: Double = 0, invert: Bool = false, delayMS: Double = 0,
-                distance: SourceDistance? = nil) {
+                distance: SourceDistance? = nil, roomMic: Bool = false) {
         self.distance = distance
+        self.roomMic = roomMic
         self.id = id; self.number = number; self.name = name; self.input = input; self.position = position
         self.gainDB = gainDB; self.mute = mute; self.width = width; self.colour = colour; self.sends = sends; self.lfeDB = lfeDB
         self.eq = eq; self.compressor = compressor; self.trimDB = trimDB; self.invert = invert; self.delayMS = delayMS
@@ -105,7 +111,7 @@ public struct Source: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, input, position, gainDB, mute, width, colour, sends, lfeDB, eq, compressor, trimDB, invert, delayMS,
-             distance, reverb
+             distance, reverb, roomMic
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,6 +134,31 @@ public struct Source: Codable, Equatable, Identifiable {
         delayMS = try c.decodeIfPresent(Double.self, forKey: .delayMS) ?? 0
         distance = try c.decodeIfPresent(SourceDistance.self, forKey: .distance)
         reverb = try c.decodeIfPresent(SourceReverb.self, forKey: .reverb)
+        roomMic = try c.decodeIfPresent(Bool.self, forKey: .roomMic) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(number, forKey: .number)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encode(input, forKey: .input)
+        try c.encode(position, forKey: .position)
+        try c.encode(gainDB, forKey: .gainDB)
+        try c.encode(mute, forKey: .mute)
+        try c.encode(width, forKey: .width)
+        try c.encodeIfPresent(colour, forKey: .colour)
+        try c.encode(sends, forKey: .sends)
+        try c.encodeIfPresent(lfeDB, forKey: .lfeDB)
+        try c.encodeIfPresent(eq, forKey: .eq)
+        try c.encodeIfPresent(compressor, forKey: .compressor)
+        try c.encode(trimDB, forKey: .trimDB)
+        try c.encode(invert, forKey: .invert)
+        try c.encode(delayMS, forKey: .delayMS)
+        try c.encodeIfPresent(distance, forKey: .distance)
+        try c.encodeIfPresent(reverb, forKey: .reverb)
+        // Left out when off, so shows without room mics stay as they were.
+        if roomMic { try c.encode(roomMic, forKey: .roomMic) }
     }
 
     /// "12 Vox" or "12".

@@ -268,6 +268,8 @@ public struct SourceConfig: Codable, Equatable {
     public var airDB: Double?
     /// Its room and send in the reverb (set from the show; not in engine.json).
     public var reverb: SourceReverbConfig? = nil
+    /// A room microphone: played only into its room's tail, never on the speakers (see Source.roomMic).
+    public var roomMic: Bool?
 
     public init(input: Int, name: String? = nil, position: Position, gainDB: Double = 0, mute: Bool = false,
                 width: Double = 0, groups: [String: Double]? = nil, lfeDB: Double? = nil,
@@ -280,7 +282,7 @@ public struct SourceConfig: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case input, name, position, gainDB, mute, width, groups, lfeDB, eq, compressor, trimDB, invert, delayMS, link, airDB
+        case input, name, position, gainDB, mute, width, groups, lfeDB, eq, compressor, trimDB, invert, delayMS, link, airDB, roomMic
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,6 +307,7 @@ public struct SourceConfig: Codable, Equatable {
         delayMS = try c.decodeIfPresent(Double.self, forKey: .delayMS)
         link = try c.decodeIfPresent(Int.self, forKey: .link)
         airDB = try c.decodeIfPresent(Double.self, forKey: .airDB)
+        roomMic = try c.decodeIfPresent(Bool.self, forKey: .roomMic)
     }
 
     /// "Vox (input 1)" or "input 1".

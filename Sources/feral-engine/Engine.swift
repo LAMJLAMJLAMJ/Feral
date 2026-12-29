@@ -85,6 +85,8 @@ final class Engine {
         var outputs: Int
     }
     private var monitorKey: MonitorKey?
+    /// The virtual venue the core plays now (none: off), so an unchanged one is not handed over again.
+    private var venue: VenueSpec?
 
     // Motion clips, their clock and timecode
     private var motion: MotionRunner!
@@ -185,6 +187,7 @@ final class Engine {
                 : try Routing(routes: config.routes, inputs: config.inputs, outputs: config.outputs)
             core.publish(routing)
             rebuildMonitor()
+            rebuildVenue()
             let routed = routing.gains.filter { $0 != 0 }.count
             if !quiet {
                 log("routing: \(config.inputs) in by \(config.outputs) out, \(routed) gain(s) set"
@@ -199,6 +202,7 @@ final class Engine {
         try core.publish(state, fadeFrames: fadeFrames)
         spatial = renderer
         rebuildMonitor()
+        rebuildVenue()
         guard !quiet else { return }
         log("spatial: \(config.speakers.count) speaker(s), \(config.sources.count) source(s), \(taps) tap(s)"
             + (config.routes.isEmpty ? "" : ", plus \(config.routes.count) fixed route(s)")
@@ -223,6 +227,7 @@ final class Engine {
                 }
                 try core.publish(spatial.makeState())
             }
+            rebuildVenue()
         case .rooms:
             scene = next
             if let spatial {
@@ -258,6 +263,29 @@ final class Engine {
         switch command {
         case .setMotionTrack, .removeMotionTrack, .setMotionTransport: motion?.showChanged()
         default: break
+        }
+    }
+
+    // MARK: - The virtual venue
+
+    /// Hands the core the virtual venue for the show as it is now (mics, performers and speakers
+    /// where they stand), when engine.json turns it on; logs when what it simulates changes.
+    private func rebuildVenue() {
+        let next: VenueSpec? = config.virtualVenue.flatMap { $0.on ? $0.venue(for: renderConfig) : nil }.flatMap { $0.isOn ? $0 : nil }
+        guard next != venue else { return }
+        let wasOn = venue != nil
+        let before = venue.map { $0.mics.map(\.input) }
+        venue = next
+        core.setVenue(next)
+        guard let v = next else {
+            if wasOn { log("virtual venue: off") }
+            return
+        }
+        if before != v.mics.map(\.input) {
+            let inputs = v.mics.map { String($0.input + 1) }.joined(separator: ", ")
+            let speakers = v.mics.first?.speakers.count ?? 0, performers = v.mics.first?.performers.count ?? 0
+            log("virtual venue: simulating \(v.mics.count) room mic(s) on input(s) \(inputs), hearing \(speakers) speaker(s) "
+                + "and \(performers) performer(s); those inputs play the simulation, not the card")
         }
     }
 

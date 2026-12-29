@@ -3,12 +3,12 @@
 //
 // Threads:
 //   control thread   feral_state_*, feral_core_publish, feral_core_publish_gains, feral_core_collect,
-//                    feral_monitor_*, feral_core_set_monitor,
+//                    feral_monitor_*, feral_core_set_monitor, feral_venue_*, feral_core_set_venue,
 //                    feral_core_audio_detached, and the geometry functions in feral_geometry.h
 //   audio thread     feral_core_render (never allocates, locks or logs)
 //   any thread       feral_core_get_stats, feral_core_live_states, feral_core_set_test_signal,
 //                    feral_core_set_listen, feral_core_clear_listen,
-//                    feral_core_read_meters (one reader at a time)
+//                    feral_core_read_meters (one reader at a time), feral_core_venue_mics
 #ifndef FERAL_CORE_H
 #define FERAL_CORE_H
 
@@ -400,6 +400,52 @@ void feral_core_set_listen(feral_core *core, int input, int solo, float pfl_left
 
 /// Clears every solo and PFL. Any thread.
 void feral_core_clear_listen(feral_core *core);
+
+// The virtual venue: a test mode that stands in for a real room around room microphones, so active
+// acoustics (room mics feeding the reverb, the reverb heard again by the mics) can be heard and
+// tested with no room, mics or speakers. Each simulated mic replaces one engine input with what a
+// mic there would pick up: every speaker's output (at a gain and delay for its distance) one buffer
+// later, as an interface's round trip would (a real one adds more), the performers (engine inputs at
+// a gain and delay), and the venue's own diffuse reverb, fed by the speakers and the performers.
+// A simulated mic clips at +12 dBFS (4.0), so a loop that feeds back stays finite.
+// The control side builds a venue whole and hands it to the core, like the monitor. The speakers'
+// and performers' history lives in the core, so a new venue picks up where the last one was.
+
+typedef struct feral_venue feral_venue;
+
+/// The most simulated mics, and the longest path delay in seconds.
+#define FERAL_VENUE_MAX_MICS 64
+#define FERAL_VENUE_MAX_DELAY 1.0
+
+/// Starts an empty venue (no mics: handing it to the core turns the simulation off). Control thread.
+feral_venue *feral_venue_create(void);
+
+/// Adds a simulated mic in place of engine input `input` (from 0). Returns the mic's index, or -1
+/// when the input is out of range, already a mic, or the venue is full.
+int feral_venue_add_mic(feral_venue *venue, int input);
+
+/// What a mic hears from a speaker (engine output, from 0) or a performer (engine input, from 0): a
+/// linear gain and a delay in samples (0 to FERAL_VENUE_MAX_DELAY seconds at the core's rate). Returns
+/// 0, or -1 when out of range. A performer that is itself a mic is ignored.
+int feral_venue_add_speaker_path(feral_venue *venue, int mic, int output, float gain, float delay);
+int feral_venue_add_performer_path(feral_venue *venue, int mic, int input, float gain, float delay);
+
+/// The venue's own reverb: a room (its decay, line length and so on; `on` 0 for none) fed by every
+/// speaker at speaker_gain and every performer at performer_gain, heard by each mic at mic_gain from
+/// its own line, so each mic's reverb is decorrelated from the others'.
+void feral_venue_set_room(feral_venue *venue, const feral_room_params *room, float speaker_gain,
+                          float performer_gain, float mic_gain);
+
+/// Frees a venue that was never handed to a core.
+void feral_venue_destroy(feral_venue *venue);
+
+/// Hands a venue to the core (which owns it from now on); the audio thread switches at its next
+/// buffer. Null turns the simulation off. Control thread; older venues are freed by
+/// feral_core_collect.
+void feral_core_set_venue(feral_core *core, feral_venue *venue);
+
+/// Mics in the venue the audio thread plays now (0 when the simulation is off). Any thread.
+int feral_core_venue_mics(const feral_core *core);
 
 /// Reads the counters. When reset_max_load is non-zero, max_load starts again from 0.
 void feral_core_get_stats(feral_core *core, feral_core_stats *stats, int reset_max_load);
