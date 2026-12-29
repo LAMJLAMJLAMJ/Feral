@@ -4,10 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The macOS job costs GitHub credits, so it only runs when started by hand (Actions > CI > Run workflow).
+  workflow_dispatch:
 
 jobs:
   macos:
     name: Build and test (macOS, Core Audio)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
