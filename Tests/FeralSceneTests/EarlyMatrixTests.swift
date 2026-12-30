@@ -1,4 +1,3 @@
-import FeralControl
 import FeralScene
 import Foundation
 import XCTest
