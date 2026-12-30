@@ -250,6 +250,7 @@ struct SidebarView: View {
     @State private var deletingMany: [Source] = []
     @State private var deletingSpeakers: [Speaker] = []
     @State private var deletingGroup: SpeakerGroup?
+    @State private var deletingGroupAndSpeakers: SpeakerGroup?
     /// Speakers > Layout is open.
     @State private var addingLayout = false
     /// The rows selected when there are more than one (⌘-click or ⇧-click); otherwise `selection` is it.
@@ -347,6 +348,10 @@ struct SidebarView: View {
                                         }
                                         Divider()
                                         Button("Delete group…", role: .destructive) { deletingGroup = g }
+                                        Button("Delete group and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")…", role: .destructive) {
+                                            deletingGroupAndSpeakers = g
+                                        }
+                                        .disabled(g.speakers.isEmpty)
                                     }
                                 }
                         }
@@ -439,6 +444,40 @@ struct SidebarView: View {
         } message: {
             Text("Every source's send to it goes too, also in snapshots. Its speakers stay.")
         }
+        .confirmationDialog(groupAndSpeakersTitle,
+                            isPresented: Binding(get: { deletingGroupAndSpeakers != nil }, set: { if !$0 { deletingGroupAndSpeakers = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete group and speakers", role: .destructive) {
+                if let g = deletingGroupAndSpeakers {
+                    model.apply(.removeGroup(id: g.id))
+                    model.deleteSpeakers(g.speakers)
+                    multiple = []
+                    if selection == .speakerGroup(g.id) { selection = nil }
+                    if case .speaker(let id) = selection, g.speakers.contains(id) { selection = nil }
+                }
+                deletingGroupAndSpeakers = nil
+            }
+            Button("Cancel", role: .cancel) { deletingGroupAndSpeakers = nil }
+        } message: {
+            Text(groupAndSpeakersMessage)
+        }
+    }
+
+    private var groupAndSpeakersTitle: String {
+        guard let g = deletingGroupAndSpeakers else { return "Delete the group and its speakers?" }
+        return "Delete \(g.name) and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")?"
+    }
+
+    /// Says which of the group's speakers also play in other groups (they leave those too).
+    private var groupAndSpeakersMessage: String {
+        var text = "Every source's send to the group goes too, also in snapshots. The speakers stop playing at once, and their system layer (delay, EQ, trim) goes with them."
+        if let g = deletingGroupAndSpeakers, let state = model.state {
+            let others = state.show.groups.filter { $0.id != g.id && !Set($0.speakers).isDisjoint(with: g.speakers) }.map(\.name)
+            let lfe = !Set(state.system.lfeSpeakers).isDisjoint(with: g.speakers)
+            let also = others + (lfe ? ["the LFE group"] : [])
+            if !also.isEmpty { text += " Some of them are also in \(also.joined(separator: ", ")) and leave it too." }
+        }
+        return text
     }
 
     /// The list's selection: one row is `selection` (what the inspector shows); with more, `multiple`.
