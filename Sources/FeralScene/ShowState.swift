@@ -23,6 +23,12 @@ public enum Command: Codable, Equatable {
     case setLFE(mode: LFEMode, gainDB: Double)
     /// Moves or turns the listening point that azimuth, elevation and distance are measured from.
     case setListener(listener: Listener)
+    /// Replaces the audience areas (Robin Plus groups time their speakers from them).
+    case setAudience(areas: [AudienceArea])
+    /// Adds a speaker set (TiMax speaker type), or replaces the one with the same id.
+    case setSpeakerSet(set: SpeakerSet)
+    /// Removes a speaker set; its speakers are in none.
+    case removeSpeakerSet(id: UUID)
     /// Adds a source group, or replaces the one with the same id (members, gain, mute, name).
     case setSourceGroup(group: SourceGroup)
     case removeSourceGroup(id: UUID)
@@ -102,6 +108,8 @@ public struct ShowState: Equatable {
     public func sourceGroups(of source: UUID) -> [SourceGroup] { show.sourceGroups.filter { $0.sources.contains(source) } }
     public var nextSourceGroupNumber: Int { (show.sourceGroups.map(\.number).max() ?? 0) + 1 }
     public var nextGroupNumber: Int { (show.groups.map(\.number).max() ?? 0) + 1 }
+    public func speakerSet(_ id: UUID) -> SpeakerSet? { system.speakerSets.first { $0.id == id } }
+    public var nextSpeakerSetNumber: Int { (system.speakerSets.map(\.number).max() ?? 0) + 1 }
     public func snapshot(_ id: UUID) -> Snapshot? { show.snapshots.first { $0.id == id } }
     public func cue(_ id: UUID) -> Cue? { show.cues.first { $0.id == id } }
     public func room(_ id: UUID) -> Room? { show.rooms.first { $0.id == id } }
@@ -215,6 +223,27 @@ public struct ShowState: Equatable {
             system.listener = Listener(position: p, facing: Self.wrap(l.facing))
             // Panning by direction, spread and distance modelling all work from the listener.
             return .layout(crossfade: true)
+
+        case .setAudience(let areas):
+            for a in areas { try a.check() }
+            guard Set(areas.map(\.id)).count == areas.count else { throw ConfigError("two audience areas have the same id") }
+            system.audience = areas
+            // Only Robin Plus groups hear the audience; the others keep playing as they were.
+            return show.groups.contains { $0.renderer == .robinPlus } ? .layout(crossfade: true) : .none
+
+        case .setSpeakerSet(let set):
+            try set.check()
+            if system.speakerSets.contains(where: { $0.name == set.name && $0.id != set.id }) {
+                throw ConfigError("a speaker set is already called \(set.name)")
+            }
+            if let i = system.speakerSets.firstIndex(where: { $0.id == set.id }) { system.speakerSets[i] = set } else { system.speakerSets.append(set) }
+            return show.groups.contains { $0.renderer == .robinPlus } ? .layout(crossfade: false) : .none
+
+        case .removeSpeakerSet(let id):
+            guard let i = system.speakerSets.firstIndex(where: { $0.id == id }) else { throw ConfigError("no speaker set has id \(id)") }
+            system.speakerSets.remove(at: i)
+            for k in system.speakers.indices where system.speakers[k].set == id { system.speakers[k].set = nil }
+            return show.groups.contains { $0.renderer == .robinPlus } ? .layout(crossfade: false) : .none
 
         case .removeSourceGroup(let id):
             guard let i = show.sourceGroups.firstIndex(where: { $0.id == id }) else { throw ConfigError("no source group has id \(id)") }
@@ -690,7 +719,12 @@ public struct ShowState: Equatable {
         var c = base
         var outputOf: [UUID: Int] = [:]
         for s in system.speakers { outputOf[s.id] = s.output }
-        c.speakers = system.speakers.map(\.config)
+        c.speakers = system.speakers.map { s in
+            var config = s.config
+            config.set = s.set.flatMap { id in system.speakerSets.first { $0.id == id }?.name }
+            return config
+        }
+        c.speakerSets = system.speakerSets
         // Left to right as the listener faces, in plan, for Pan groups.
         let right = system.listener.point(Polar(azimuth: -90, elevation: 0, distance: 1))
         let l = system.listener.position
@@ -709,6 +743,9 @@ public struct ShowState: Equatable {
                                dimensions: g.dimensions, blur: g.blur, rolloffDB: g.rolloffDB, neighbours: g.neighbours,
                                spread: g.spread, tightness: g.tightness, panLawDB: g.panLawDB)
             config.panAxis = axis
+            config.calculateDelays = g.calculateDelays
+            config.calculateLevels = g.calculateLevels
+            config.fixedLevelDB = g.fixedLevelDB
             return config
         }
         let lfe = system.lfeSpeakers.compactMap { outputOf[$0] }
@@ -730,6 +767,7 @@ public struct ShowState: Equatable {
         // the sources play nothing rather than fail the layout.
         c.sources = c.groups.isEmpty ? [] : show.sources.map(sourceConfig)
         c.rooms = roomConfigs()
+        c.audience = system.audience
         return c
     }
 

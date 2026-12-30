@@ -154,6 +154,8 @@ public struct Speaker: Codable, Equatable, Identifiable {
     public var eq: [EQBand]
     public var limiterDB: Double?
     public var limiterReleaseMS: Double
+    /// The speaker set (TiMax speaker type) whose settings Robin Plus applies to it; none for no set.
+    public var set: UUID?
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, output: Int, position: Position, type: String? = nil,
                 delayMS: Double = 0, trimDB: Double = 0, invert: Bool = false, mute: Bool = false, eq: [EQBand] = [],
@@ -164,7 +166,7 @@ public struct Speaker: Codable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, number, name, output, position, type, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS
+        case id, number, name, output, position, type, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS, set
     }
 
     public init(from decoder: Decoder) throws {
@@ -182,6 +184,7 @@ public struct Speaker: Codable, Equatable, Identifiable {
         eq = try c.decodeIfPresent([EQBand].self, forKey: .eq) ?? []
         limiterDB = try c.decodeIfPresent(Double.self, forKey: .limiterDB)
         limiterReleaseMS = try c.decodeIfPresent(Double.self, forKey: .limiterReleaseMS) ?? 200
+        set = try c.decodeIfPresent(UUID.self, forKey: .set)
     }
 
     /// "3 Main L" or "3".
@@ -223,6 +226,11 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
     /// Pan: how far a source halfway between two speakers is down in each, in dB (3 constant power,
     /// 4.5, 6 linear).
     public var panLawDB: Double
+    /// Robin Plus: calculate each speaker's delay (off: no delay but the sets' over-delays).
+    public var calculateDelays: Bool
+    /// Robin Plus: calculate each speaker's level (off: every speaker at fixedLevelDB, with its trim).
+    public var calculateLevels: Bool
+    public var fixedLevelDB: Double
 
     public init(id: UUID = UUID(), number: Int, name: String, renderer: Renderer, speakers: [UUID], gainDB: Double = 0,
                 weightsDB: [String: Double] = [:], colour: String? = nil, precedenceMS: Double = 10, rolloff: Double = 1,
@@ -230,6 +238,7 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
                 dimensions: Int? = nil, blur: Double = 0.5, rolloffDB: Double = 6, neighbours: Int = 3, spread: Double = 30,
                 tightness: Double = 1, panLawDB: Double = 3) {
         self.neighbours = neighbours; self.spread = spread; self.tightness = tightness; self.panLawDB = panLawDB
+        calculateDelays = true; calculateLevels = true; fixedLevelDB = 0
         self.id = id; self.number = number; self.name = name; self.renderer = renderer; self.speakers = speakers
         self.gainDB = gainDB; self.weightsDB = weightsDB; self.colour = colour; self.precedenceMS = precedenceMS
         self.rolloff = rolloff; self.referenceDistance = referenceDistance; self.distanceOffset = distanceOffset
@@ -238,7 +247,8 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, renderer, speakers, gainDB, weightsDB, colour, precedenceMS, rolloff, referenceDistance,
-             distanceOffset, reference, dimensions, blur, rolloffDB, neighbours, spread, tightness, panLawDB
+             distanceOffset, reference, dimensions, blur, rolloffDB, neighbours, spread, tightness, panLawDB,
+             calculateDelays, calculateLevels, fixedLevelDB
     }
 
     public init(from decoder: Decoder) throws {
@@ -264,6 +274,9 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
         spread = try c.decodeIfPresent(Double.self, forKey: .spread) ?? d.spread
         tightness = try c.decodeIfPresent(Double.self, forKey: .tightness) ?? d.tightness
         panLawDB = try c.decodeIfPresent(Double.self, forKey: .panLawDB) ?? d.panLawDB
+        calculateDelays = try c.decodeIfPresent(Bool.self, forKey: .calculateDelays) ?? true
+        calculateLevels = try c.decodeIfPresent(Bool.self, forKey: .calculateLevels) ?? true
+        fixedLevelDB = try c.decodeIfPresent(Double.self, forKey: .fixedLevelDB) ?? 0
     }
 }
 
@@ -616,6 +629,10 @@ public struct SystemLayer: Codable, Equatable {
     /// The listening point that sources' azimuth, elevation and distance are measured from, in the
     /// speakers' coordinates.
     public var listener: Listener
+    /// Where the audience is (areas on the plan), which Robin Plus groups time their speakers from.
+    public var audience: [AudienceArea]
+    /// Speaker sets (TiMax speaker types) for Robin Plus.
+    public var speakerSets: [SpeakerSet]
 
     /// No listener: one at the speakers' centre in plan, at ear height (where VBAP panned from before
     /// there was a listener).
@@ -625,9 +642,11 @@ public struct SystemLayer: Codable, Equatable {
         self.listener = listener ?? Listener.centre(of: speakers)
         lfeMode = .equal
         lfeGainDB = 0
+        audience = []
+        speakerSets = []
     }
 
-    enum CodingKeys: String, CodingKey { case schema, speakers, lfeSpeakers, listener, lfeMode, lfeGainDB }
+    enum CodingKeys: String, CodingKey { case schema, speakers, lfeSpeakers, listener, lfeMode, lfeGainDB, audience, speakerSets }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -640,6 +659,8 @@ public struct SystemLayer: Codable, Equatable {
         listener = try c.decodeIfPresent(Listener.self, forKey: .listener) ?? Listener.centre(of: speakers)
         lfeMode = try c.decodeIfPresent(LFEMode.self, forKey: .lfeMode) ?? .equal
         lfeGainDB = try c.decodeIfPresent(Double.self, forKey: .lfeGainDB) ?? 0
+        audience = try c.decodeIfPresent([AudienceArea].self, forKey: .audience) ?? []
+        speakerSets = try c.decodeIfPresent([SpeakerSet].self, forKey: .speakerSets) ?? []
         schema = showSchema
     }
 }

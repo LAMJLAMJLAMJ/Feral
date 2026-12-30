@@ -22,6 +22,7 @@ struct FeralApp: App {
                 OpenMixerButton()
                 OpenSendsButton()
                 OpenMotionButton()
+                OpenTapsButton()
             }
             CommandMenu("Engine") {
                 EngineMenu(service: model.service)
@@ -46,6 +47,10 @@ struct FeralApp: App {
             MotionWindow(model: model)
         }
         .defaultSize(width: 1200, height: 780)
+        Window("Taps", id: "taps") {
+            TapsView(model: model)
+        }
+        .defaultSize(width: 640, height: 520)
         Window("Patch", id: "patch") {
             PatchView(model: model, meters: model.meters)
         }

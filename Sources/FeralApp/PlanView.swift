@@ -33,7 +33,7 @@ struct PlanFrame {
     /// The speakers and sources with 2 m around them, at least 12 m by 12 m.
     static func bounds(_ state: ShowState) -> (minX: Double, maxX: Double, minY: Double, maxY: Double) {
         let points = state.system.speakers.map(\.position) + state.show.sources.map(\.position)
-            + [Position(0, 0, 0), state.system.listener.position]
+            + [Position(0, 0, 0), state.system.listener.position] + state.system.audience.flatMap(\.corners)
         var minX = points.map(\.x).min()! - 2, maxX = points.map(\.x).max()! + 2
         var minY = points.map(\.y).min()! - 2, maxY = points.map(\.y).max()! + 2
         if maxX - minX < 12 { let c = (minX + maxX) / 2; minX = c - 6; maxX = c + 6 }
@@ -86,6 +86,7 @@ struct PlanView: View {
             let frame = PlanFrame(bounds: frozen ?? PlanFrame.bounds(state), size: geo.size, zoom: zoom, pan: pan)
             Canvas { ctx, size in
                 drawGrid(ctx, frame, size)
+                drawAudience(ctx, frame)
                 drawRoom(ctx, frame)
                 drawSpeakers(ctx, frame)
                 drawListener(ctx, frame)
@@ -212,6 +213,21 @@ struct PlanView: View {
         ctx.stroke(axes, with: .color(.secondary.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
         ctx.draw(Text("STAGE").font(.caption2.bold()).foregroundColor(.secondary), at: CGPoint(x: size.width / 2, y: 12))
         ctx.draw(Text("AUDIENCE").font(.caption2.bold()).foregroundColor(.secondary), at: CGPoint(x: size.width / 2, y: size.height - 12))
+    }
+
+    /// The audience areas (Robin Plus times its speakers from them), faint under everything else.
+    private func drawAudience(_ ctx: GraphicsContext, _ f: PlanFrame) {
+        for area in state.system.audience where area.corners.count >= 3 {
+            var path = Path()
+            path.move(to: f.point(area.corners[0]))
+            for p in area.corners.dropFirst() { path.addLine(to: f.point(p)) }
+            path.closeSubpath()
+            ctx.fill(path, with: .color(.teal.opacity(0.08)))
+            ctx.stroke(path, with: .color(.teal.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            let n = Double(area.corners.count)
+            let c = f.point(area.corners.map(\.x).reduce(0, +) / n, area.corners.map(\.y).reduce(0, +) / n)
+            ctx.draw(Text(area.name).font(.caption2).foregroundColor(.teal.opacity(0.8)), at: c)
+        }
     }
 
     /// 0 for silence (-60 dBFS and below) to 1 at full scale.
