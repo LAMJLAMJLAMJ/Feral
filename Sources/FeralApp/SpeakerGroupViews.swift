@@ -184,7 +184,7 @@ struct OutputGroupInspector: View {
             Section(group.renderer.title) { settings }
             if group.renderer == .robinPlus {
                 AudienceAreasSection(model: model, areas: state.system.audience)
-                SpeakerSetsSection(model: model, state: state)
+                SpeakerSetsSection(model: model, state: state, group: group)
             }
             Section {
                 ForEach(state.system.speakers.sorted { $0.number < $1.number }) { s in speakerRow(s) }
@@ -478,6 +478,8 @@ private struct NameField: View {
 struct SpeakerSetsSection: View {
     @ObservedObject var model: EngineModel
     let state: ShowState
+    /// The group whose speakers "All speakers" puts in a set.
+    let group: SpeakerGroup
 
     var body: some View {
         Section {
@@ -515,7 +517,14 @@ struct SpeakerSetsSection: View {
                     Text(members.isEmpty ? "No speakers yet: pick this set beside speakers in the list below."
                          : members.sorted { $0.number < $1.number }.map(\.label).joined(separator: ", "))
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Delete set", role: .destructive) { model.apply(.removeSpeakerSet(id: set.id)) }
+                    HStack {
+                        Button("All \(group.name) speakers") { assign(set.id) }
+                            .help("Put every speaker in \(group.name) in this set (taking them out of any other set)")
+                        Button("None") { unassign(set.id) }
+                            .help("Take every speaker out of this set")
+                        Spacer()
+                        Button("Delete set", role: .destructive) { model.apply(.removeSpeakerSet(id: set.id)) }
+                    }
                 } label: {
                     HStack {
                         Text(set.label)
@@ -533,6 +542,26 @@ struct SpeakerSetsSection: View {
         } footer: {
             Text("Like TiMax's speaker types: settings go by set, not by speaker. Speakers in no set use the group's settings only.")
         }
+    }
+
+    /// Every speaker in the group into the set, as one change.
+    private func assign(_ id: UUID) {
+        let members = Set(group.speakers)
+        let changed = state.system.speakers.filter { members.contains($0.id) && $0.set != id }.map { s -> Speaker in
+            var sp = s
+            sp.set = id
+            return sp
+        }
+        if !changed.isEmpty { model.apply(.setSpeakers(speakers: changed)) }
+    }
+
+    private func unassign(_ id: UUID) {
+        let changed = state.system.speakers.filter { $0.set == id }.map { s -> Speaker in
+            var sp = s
+            sp.set = nil
+            return sp
+        }
+        if !changed.isEmpty { model.apply(.setSpeakers(speakers: changed)) }
     }
 
     private func change(_ set: SpeakerSet, _ edit: (inout SpeakerSet) -> Void) {
