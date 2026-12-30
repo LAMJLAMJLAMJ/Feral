@@ -24,6 +24,7 @@ struct LayoutSheet: View {
     @State private var groupName = ""
     @State private var renderer: Renderer?
     @State private var includeLFE = true
+    @AppStorage("layoutFromFile") private var fromFile = false
 
     private var preset: LayoutPreset { LayoutPreset.named(presetID) ?? LayoutPreset.all[0] }
 
@@ -43,7 +44,29 @@ struct LayoutSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add a speaker layout").font(.title3.bold())
+            HStack {
+                Text("Add a speaker layout").font(.title3.bold())
+                Spacer()
+                Picker("", selection: $fromFile) {
+                    Text("From a preset").tag(false)
+                    Text("From a file (Soundvision, ArrayCalc)").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            if fromFile {
+                ImportLayoutView(model: model, added: added, close: { dismiss() })
+            } else {
+                presetForm
+            }
+        }
+        .padding(20)
+        .frame(width: fromFile ? 900 : 640)
+    }
+
+    private var presetForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
             Form {
                 Picker("Layout", selection: $presetID) {
                     ForEach(LayoutFamily.allCases, id: \.self) { family in
@@ -109,8 +132,6 @@ struct LayoutSheet: View {
                     .disabled(!canAdd)
             }
         }
-        .padding(20)
-        .frame(width: 640)
         .onChange(of: presetID) { _, _ in rings = ""; renderer = nil; groupName = "" }
     }
 

@@ -285,28 +285,7 @@ extension ShowState {
         }
         guard !placed.isEmpty else { throw ConfigError("the layout has no speakers") }
 
-        // Outputs: a run of free ones.
-        let used = Set(system.speakers.map(\.output))
-        let n = placed.count
-        let first: Int
-        if let f = request.firstOutput {
-            guard f >= 1 else { throw ConfigError("outputs count from 1") }
-            first = f
-        } else {
-            guard let f = (1...max(outputs, 1)).first(where: { s in (s..<(s + n)).allSatisfy { !used.contains($0) } }),
-                  f + n - 1 <= outputs else {
-                throw ConfigError("Feral has no \(n) free outputs in a row (it has \(outputs)); add outputs in Audio > Patch or pick the first output")
-            }
-            first = f
-        }
-        let last = first + n - 1
-        guard last <= outputs else {
-            throw ConfigError("\(n) speakers from output \(first) need outputs up to \(last), but Feral has \(outputs); add outputs in Audio > Patch")
-        }
-        if let taken = (first...last).first(where: used.contains) {
-            let who = system.speakers.first { $0.output == taken }?.label ?? "a speaker"
-            throw ConfigError("output \(taken) already has speaker \(who); pick another first output")
-        }
+        let first = try freeOutputRun(placed.count, first: request.firstOutput, outputs: outputs)
 
         var number = (system.speakers.map(\.number).max() ?? 0) + 1
         var speakers: [Speaker] = []
@@ -319,18 +298,52 @@ extension ShowState {
         var group: SpeakerGroup?
         let members = zip(placed, speakers).filter { !$0.0.slot.lfe }.map(\.1.id)
         if request.makeGroup && !members.isEmpty {
-            var name = (request.groupName?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 }
+            let wanted = (request.groupName?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 }
                 ?? (preset.isGeometry || preset.isLine ? preset.name : preset.name.components(separatedBy: " ").first ?? preset.name)
-            if name == Self.lfeGroupName { name += " 2" }
-            let base = name
-            var k = 2
-            while show.groups.contains(where: { $0.name == name }) { name = "\(base) (\(k))"; k += 1 }
+            let name = uniqueGroupName(wanted)
             let renderer = request.renderer ?? preset.renderer
             // A speaker can play in one Delay group only; these are new, so any renderer is fine.
             group = SpeakerGroup(number: nextGroupNumber, name: name, renderer: renderer, speakers: members)
         }
         let lfe = zip(placed, speakers).filter { $0.0.slot.lfe }.map(\.1.id)
         return LayoutPlan(speakers: speakers, group: group, lfeSpeakers: lfe.isEmpty ? nil : system.lfeSpeakers + lfe)
+    }
+
+    /// The first of `count` free outputs in a row: from `first` if given, else the lowest run that fits
+    /// in Feral's `outputs`.
+    public func freeOutputRun(_ count: Int, first: Int?, outputs: Int) throws -> Int {
+        let used = Set(system.speakers.map(\.output))
+        let n = count
+        let start: Int
+        if let f = first {
+            guard f >= 1 else { throw ConfigError("outputs count from 1") }
+            start = f
+        } else {
+            guard let f = (1...max(outputs, 1)).first(where: { s in (s..<(s + n)).allSatisfy { !used.contains($0) } }),
+                  f + n - 1 <= outputs else {
+                throw ConfigError("Feral has no \(n) free outputs in a row (it has \(outputs)); add outputs in Audio > Patch or pick the first output")
+            }
+            start = f
+        }
+        let last = start + n - 1
+        guard last <= outputs else {
+            throw ConfigError("\(n) speakers from output \(start) need outputs up to \(last), but Feral has \(outputs); add outputs in Audio > Patch")
+        }
+        if let taken = (start...last).first(where: used.contains) {
+            let who = system.speakers.first { $0.output == taken }?.label ?? "a speaker"
+            throw ConfigError("output \(taken) already has speaker \(who); pick another first output")
+        }
+        return start
+    }
+
+    /// `name`, or "name (2)" and so on if a group has it; never the LFE group's name.
+    public func uniqueGroupName(_ wanted: String) -> String {
+        var name = wanted
+        if name == Self.lfeGroupName { name += " 2" }
+        let base = name
+        var k = 2
+        while show.groups.contains(where: { $0.name == name }) { name = "\(base) (\(k))"; k += 1 }
+        return name
     }
 
     /// A slot's position round the listener.
