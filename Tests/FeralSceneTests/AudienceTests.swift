@@ -121,4 +121,29 @@ final class AudienceTests: XCTestCase {
         try state.apply(.removeSpeakerSet(id: set.id))
         XCTAssertNil(state.speaker(right.id)?.set)
     }
+
+    func testTapsForTheTapsWindow() throws {
+        let speakers = [Speaker(number: 1, name: "L", output: 1, position: Position(-4, 0, 5), delayMS: 2),
+                        Speaker(number: 2, name: "R", output: 2, position: Position(4, 0, 5)),
+                        Speaker(number: 3, name: "Top", output: 3, position: Position(0, 5, 8), trimDB: -3)]
+        var state = ShowState(show: Show(name: "T"), system: SystemLayer(speakers: speakers))
+        let main = SpeakerGroup(number: 1, name: "Main", renderer: .robinPlus, speakers: [speakers[0].id, speakers[1].id])
+        let top = SpeakerGroup(number: 2, name: "Top", renderer: .dbap, speakers: [speakers[2].id])
+        try state.apply(.setGroup(group: main))
+        try state.apply(.setGroup(group: top))
+        let a = Source(number: 1, input: 1, position: Position(-2, 1, 1.6), sends: [GroupSend(group: main.id), GroupSend(group: top.id, gainDB: -6)])
+        let b = Source(number: 2, input: 2, position: Position(2, 1, 1.6), sends: [GroupSend(group: top.id)])
+        try state.apply(.setSource(source: a))
+        try state.apply(.setSource(source: b))
+        let rows = try state.taps(of: a.id)
+        XCTAssertEqual(rows.map(\.output), [1, 2, 3])
+        XCTAssertEqual(rows.map(\.group), ["Main", "Main", "Top"])
+        XCTAssertEqual(rows[0].delayMS, 10, accuracy: 1e-9, "the nearest Main speaker: the precedence only")
+        XCTAssertGreaterThan(rows[1].delayMS, 10)
+        XCTAssertFalse(rows[2].delayed)
+        XCTAssertEqual(rows[2].levelDB!, -6, accuracy: 1e-6, "one DBAP speaker at the send's level")
+        XCTAssertEqual(rows[0].alignmentMS, 2)
+        XCTAssertEqual(rows[2].trimDB, -3)
+        XCTAssertEqual(try state.taps(of: b.id).map(\.output), [3])
+    }
 }
