@@ -14,7 +14,7 @@
     "decayS": 1.2,
     "reverbDB": -18,
     "performers": true,
-    "micGainDB": 4
+    "micGainDB": 10
   },
   "roomMicMaxSendDB": 0
 }

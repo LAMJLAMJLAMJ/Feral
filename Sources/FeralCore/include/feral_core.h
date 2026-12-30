@@ -358,6 +358,14 @@ typedef struct feral_room_params {
     float diffusion;
     /// 0 to 1: how much the line lengths wander (slowly), which smooths the tail's colour.
     float modulation;
+    /// Non-zero makes the room unitary, for active acoustics (Poletti 1995): the network becomes a
+    /// multichannel all-pass, (g I + C D)(I + g C D)^-1, whose power gain is 1 at every frequency, so
+    /// a room fed by room mics lengthens the loop's decay without adding colouration or feedback risk.
+    /// Inputs sent to a line (feral_state_set_room_send_line) take the all-pass whole, its
+    /// instantaneous part included; the summed sends hear only its reverberant part, at the level a
+    /// normal room gives them. The decay bands other than the middle one shape the tail as before,
+    /// which bends the all-pass property a little where they differ from it.
+    int unitary;
 } feral_room_params;
 
 /// A room with a 2 s decay at the given rate, 20 ms lines, 177 Hz and 5657 Hz crossovers, no
@@ -370,6 +378,12 @@ int feral_state_set_room(feral_state *state, int room, const feral_room_params *
 /// Sends an input to a room at a linear gain (adding to any send already there). Sends change over
 /// one buffer. Returns 0, or -1 when out of range.
 int feral_state_add_room_send(feral_state *state, int input, int room, float gain);
+
+/// Sends an input's room send (feral_state_add_room_send) straight into one of the room's lines
+/// (from 0 to FERAL_ROOM_LINES - 1) instead of the summed input: no pre-delay, no diffusers. For room
+/// mics in a unitary room, one line each. -1 puts it back in the sum. Returns 0, or -1 when out of
+/// range.
+int feral_state_set_room_send_line(feral_state *state, int input, int room, int line);
 
 /// A tap from one of a room's lines (from 0 to FERAL_ROOM_LINES - 1) to an output. Returns 0, or
 /// -1 when out of range.

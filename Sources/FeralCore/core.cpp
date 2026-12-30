@@ -28,7 +28,8 @@ using feral::Tap;
 feral_state::feral_state(int inputs, int outputs)
     : inputs(inputs), outputs(outputs), taps(outputs), outputParams(outputs, feral_output_defaults()),
       inputParams(inputs, feral_input_defaults()), limiterRelease(outputs, 1.0f), motion(feral_motion_defaults(48000)),
-      roomSend(static_cast<size_t>(FERAL_MAX_ROOMS) * inputs, 0.0f) {
+      roomSend(static_cast<size_t>(FERAL_MAX_ROOMS) * inputs, 0.0f),
+      roomSendLine(static_cast<size_t>(FERAL_MAX_ROOMS) * inputs, int8_t(-1)) {
     rooms.fill(feral_room_defaults(48000));
 }
 
@@ -503,6 +504,7 @@ struct feral_core {
     feral::RoomRuntime *rooms[FERAL_MAX_ROOMS] = {};
     float roomSendNow[FERAL_MAX_ROOMS][FERAL_MAX_CHANNELS] = {};
     float *roomInput = nullptr;     // FERAL_MAX_ROOMS blocks
+    float *roomLineInput = nullptr; // FERAL_MAX_ROOMS * FERAL_ROOM_LINES blocks: sends straight into a line
     ReflectionVoice *reflectionVoices = nullptr; // FERAL_MAX_CHANNELS * FERAL_MAX_REFLECTIONS
     ReflectionFilter reflectionFilter[FERAL_MAX_CHANNELS];
     float *reflectionLines = nullptr; // each input's wall-filtered delay line
@@ -616,6 +618,8 @@ feral_core *feral_core_create(double sample_rate) {
     core->soloRoomInput = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_ROOMS) * FERAL_MAX_FRAMES, sizeof(float)));
     core->soloBusScratch = static_cast<float *>(std::calloc(static_cast<size_t>(kRoomBuses) * FERAL_MAX_FRAMES, sizeof(float)));
     core->roomInput = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_ROOMS) * FERAL_MAX_FRAMES, sizeof(float)));
+    core->roomLineInput = static_cast<float *>(
+        std::calloc(static_cast<size_t>(FERAL_MAX_ROOMS) * FERAL_ROOM_LINES * FERAL_MAX_FRAMES, sizeof(float)));
     core->reflectionVoices = static_cast<ReflectionVoice *>(
         std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_MAX_REFLECTIONS, sizeof(ReflectionVoice)));
     core->reflectionLines = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * length, sizeof(float)));
@@ -694,6 +698,7 @@ void feral_core_destroy(feral_core *core) {
     std::free(core->soloRoomInput);
     std::free(core->soloBusScratch);
     std::free(core->roomInput);
+    std::free(core->roomLineInput);
     std::free(core->reflectionVoices);
     std::free(core->reflectionLines);
     std::free(core->reflectionScratch);
@@ -747,6 +752,7 @@ feral_room_params feral_room_defaults(double sample_rate) {
     p.line_length = static_cast<float>(0.02 * (sample_rate > 0 ? sample_rate : 48000));
     p.diffusion = 0.7f;
     p.modulation = 0.5f;
+    p.unitary = 0;
     return p;
 }
 
@@ -759,6 +765,13 @@ int feral_state_set_room(feral_state *state, int room, const feral_room_params *
 int feral_state_add_room_send(feral_state *state, int input, int room, float gain) {
     if (input < 0 || input >= state->inputs || room < 0 || room >= FERAL_MAX_ROOMS) return -1;
     state->roomSend[static_cast<size_t>(room) * state->inputs + input] += gain;
+    return 0;
+}
+
+int feral_state_set_room_send_line(feral_state *state, int input, int room, int line) {
+    if (input < 0 || input >= state->inputs || room < 0 || room >= FERAL_MAX_ROOMS || line < -1 || line >= FERAL_ROOM_LINES)
+        return -1;
+    state->roomSendLine[static_cast<size_t>(room) * state->inputs + input] = static_cast<int8_t>(line);
     return 0;
 }
 
@@ -1754,14 +1767,30 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
         std::fill(x, x + frames, 0.0f);
         if (soloing) std::fill(xs, xs + frames, 0.0f);
         float *now = core->roomSendNow[r];
+        // Sends straight into a line (room mics in a unitary room): cleared only when there are any.
+        float *lineBase = core->roomLineInput + static_cast<size_t>(r) * FERAL_ROOM_LINES * FERAL_MAX_FRAMES;
+        bool anyLine = false;
+        for (int in = 0; in < lines && in < next->inputs; ++in) {
+            if (next->roomSendLine[static_cast<size_t>(r) * next->inputs + in] >= 0) { anyLine = true; break; }
+        }
+        float *lineIn[FERAL_ROOM_LINES] = {};
+        if (anyLine) {
+            for (int j = 0; j < FERAL_ROOM_LINES; ++j) {
+                lineIn[j] = lineBase + static_cast<size_t>(j) * FERAL_MAX_FRAMES;
+                std::fill(lineIn[j], lineIn[j] + frames, 0.0f);
+            }
+        }
         for (int in = 0; in < lines; ++in) {
             const float target = in < next->inputs ? next->roomSend[static_cast<size_t>(r) * next->inputs + in] : 0.0f;
             const float g0 = now[in];
             now[in] = target;
             if (g0 == 0 && target == 0) continue;
+            const int toLine = in < next->inputs ? next->roomSendLine[static_cast<size_t>(r) * next->inputs + in] : -1;
             if (const float *src = core->inputSources[in]) {
-                if (g0 == target) accumulate(x, src, target, frames);
-                else accumulateRamp(x, src, g0, target, frames);
+                float *dst = toLine >= 0 ? lineIn[toLine] : x;
+                if (g0 == target) accumulate(dst, src, target, frames);
+                else accumulateRamp(dst, src, g0, target, frames);
+                if (toLine >= 0) continue;
                 if (soloing && core->soloNow[in]) {
                     if (g0 == target) accumulate(xs, src, target, frames);
                     else accumulateRamp(xs, src, g0, target, frames);
@@ -1787,7 +1816,7 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
             out[j] = core->busScratch + static_cast<size_t>(bus) * frames;
             core->busSignals[bus] = out[j];
         }
-        room.process(next->rooms[static_cast<size_t>(r)], x, out, frames);
+        room.process(next->rooms[static_cast<size_t>(r)], x, out, frames, anyLine ? lineIn : nullptr);
         alive = true;
     } else {
         const int first = (chunk - FERAL_MAX_ROOMS) * WorkerPool::kChunkInputs;

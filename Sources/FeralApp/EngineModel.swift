@@ -176,6 +176,16 @@ final class EngineModel: ObservableObject {
         if on, s.reverb?.room == nil, let room = state.show.rooms.first {
             s.reverb = SourceReverb(room: room.id, sendDB: -20, early: false)
         }
+        // Only a room mic has an Early Matrix.
+        if !on { s.early = [] }
+        apply(.setSource(source: s))
+    }
+
+    /// Replaces a room mic's Early Matrix row (its crosspoints to speakers).
+    func setEarly(_ paths: [EarlyPath], of source: Source) {
+        guard let current = state?.source(source.id), current.roomMic, current.early != paths else { return }
+        var s = current
+        s.early = paths
         apply(.setSource(source: s))
     }
 

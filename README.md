@@ -61,11 +61,24 @@ A show has up to four **rooms** (sidebar > Rooms; start from a preset: studio, c
 - **How it sounds** (the room inspector's first section, and OSC): size, reverberance, heaviness, liveness, presence and envelopment, each 0 to 100. Each is a view of the room's own settings and moves them: size the dimensions (30 m³ to 300 000 m³, proportions kept), reverberance the mid decay (0.2 to 12 s), heaviness the low decay (0.5× to 2.5×), liveness the high decay (0.15× to 1.2×) and the walls, presence the reflections' level (-24 to +6 dB), envelopment the tail's level (-30 to +6 dB).
 - **Solo** hears the soloed sources with their reverb: their own reflections, and each room run a second time on the soloed sources' sends alone, so the solo's tail holds nothing of the other sources (it starts empty when the solo starts). PFL stays dry: it is the input before the fader and before any spatial processing.
 
-### Active acoustics: room mics (first stage)
+### Active acoustics: room mics, Early Matrix and the loop
 
-A source can be a **room mic** (its inspector, Input section, **Room mic (active acoustics)**): a microphone hanging in the room, as in an Ambiance, Constellation or AFC system. A room mic is never played on the speakers. It only feeds its room's tail at its reverb send, with no early reflections and no distance modelling (its EQ, trim, delay and compressor still apply). Its position is where the mic hangs. Its send is held at or below engine.json's `roomMicMaxSendDB` (0 dB by default), so the send fader can't push the loop further. That cap doesn't know the loop's real gain, because the mic's trim and gain still count. Measuring the loop and tuning it are the next stages.
+A source can be a **room mic** (its inspector, Input section, **Room mic (active acoustics)**): a microphone hanging in the room, as in an Ambiance, Constellation or AFC system. A room mic plays in two ways, as L-ISA's Room Engine does, and never through the panning algorithms:
 
-The speakers' sound reaches the mics again, so the loop (mics, room, speakers, room, mics) regenerates: more mic gain gives a longer, louder decay, until it feeds back.
+- **Late**: its room's tail, at its reverb send, with no reflections and no distance modelling (its EQ, trim, delay and compressor still apply). A room fed by room mics is **unitary** (Poletti's all-pass reverberator, 1995): each mic has a line of its own in the room (mic 1 line 1, and so on, 16 lines), and the room passes every frequency at the same power, so it adds a decay without colouring the loop. Ordinary sources still feed it the normal way, at the normal tail level.
+- **Early**: the **Early Matrix**, a direct feed from the mic to chosen speakers, each crosspoint a gain, a delay (up to 500 ms) and a mute, with no reverb at all. **Fill from geometry** picks each mic's nearest speakers beyond a minimum distance (4 m), at equal gains adding up to a level (-6 dB over 8 speakers by default), and delays each so its sound reaches every audience seat (or the listener) at least a pre-delay (15 ms) after the mic's own direct sound. Every crosspoint can be edited by hand afterwards. **Global mute** silences the whole matrix.
+
+Both sends are held at or below engine.json's `roomMicMaxSendDB` (0 dB by default).
+
+The speakers' sound reaches the mics again, so the loop (mics, room and matrix, speakers, room, mics) regenerates: more mic gain gives a longer, louder decay, until it feeds back. The early and late paths share one stability budget.
+
+**Monitoring the loop.** The engine works out the loop's gain from the speakers-to-mics paths (from the virtual venue for now, measured in a later stage) and every route through the rooms and the Early Matrix. It compares it with Poletti's limits (2010) for that many channels: at the 50 % limit half of such systems feed back, at the safe limit one in a thousand. Its status is one of ok (3 dB or more under the safe limit), close, over (may ring), unstable (likely to feed back), off (room mics feed nothing) or unknown (no venue). It also gives the power gain (how much louder the room gets) and warns when the room's decay is more than twice the venue's own, as a double slope can then be heard. You can see it:
+
+- in the app, **Window > Active Acoustics** (⌥⌘A): the status and values, the notes, each room, and one row per room mic (live input level, room, line, send, Early Matrix crosspoints, nearest speaker, its own loop gain); its **Early Matrix** tab is the crosspoint grid (Connection, Gain, Delay and Mute views, Fill from geometry, Clear all, Global mute). A room mic's inspector opens it too;
+- in the engine log, a line each time the status or margin changes;
+- from Terminal, `feral-cli acoustics` (the same report, for the installed engine.json and show).
+
+The estimate errs on the safe side: in the example show it says unstable about 2 to 3 dB before the simulation really feeds back.
 
 **The virtual venue** (engine.json `"virtualVenue": {}`) simulates the room around the mics, so this can be heard without a hall. Each room mic's input is replaced by what a mic at its position would pick up:
 
@@ -73,7 +86,7 @@ The speakers' sound reaches the mics again, so the loop (mics, room, speakers, r
 - every other source's input, from where that source stands, as a performer would be heard unamplified;
 - the bare venue's own reverb (`decayS`, 1.2 s by default, at `reverbDB`, -18 dB re 1 m by default), decorrelated from mic to mic.
 
-`micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, about +6 dB rings for many seconds and about +8 dB feeds back. A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
+`micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, the report says ok up to about +8 dB, close at +10, over at +12 and unstable from +14; the simulation itself feeds back at about +16 (the first stage, with every mic summed into one input of the room, fed back at about +8). A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
 
 In the app, output groups are at the top of the **Speakers** list: the Group button (or right-click on speakers) makes one from the selected speakers, and its inspector sets the name, level, algorithm and the algorithm's settings, and ticks its speakers with a trim each. A group with no speakers yet (or VBAP with fewer than two) plays nothing until it has them, so a group can be built up a speaker at a time. A speaker's inspector ticks the groups it is in.
 
@@ -284,7 +297,7 @@ For the headphone monitor, open Audio > Patch, Outputs, patch the last two rows 
 
 `max/FeralTest.maxpat` does all of this in one patch: test sources, a plan to drag sources over OSC, source and room controls, meters for every output and the headphones. See `max/README.md` for its setup.
 
-**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +4 dB: clearly longer than the Hall alone, and stable. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
+**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +10 dB: clearly longer than the Hall alone, stable, and shown as close to the safe limit in the Active Acoustics window. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
 
 `feral-engine devices` gives the exact name and channel count. With BlackHole 16ch, the 26-output example does not fit: use `"outputs": 14`, `"firstOutputChannel": 3` and a smaller show. With 128ch you can go up to 64 in and 64 out. BlackHole runs on its own clock, which is fine for testing but is not what a show would use.
 

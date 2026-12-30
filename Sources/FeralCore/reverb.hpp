@@ -47,10 +47,17 @@ public:
     void stop() { running = false; }
 
     /// Runs one block: x is the room's summed sends (frames samples), out[j] receives line j's
-    /// output. Audio thread; no allocation.
-    void process(const feral_room_params &p, const float *x, float *const *out, int frames) {
+    /// output, and lineIn (null for none) holds each line's own input: sends straight into a line,
+    /// with no pre-delay or diffusion (room mics). Audio thread; no allocation.
+    ///
+    /// A unitary room (p.unitary) is Poletti's multichannel all-pass, w = u - g M s, v = g w + M s,
+    /// where s is the lines read back (pure delays in the middle band), M the orthonormal Hadamard
+    /// mix and g the feedback gain that gives the middle band's decay over the mean line length.
+    void process(const feral_room_params &p, const float *x, float *const *out, int frames,
+                 const float *const *lineIn = nullptr) {
         if (!running) start(p);
         updateTargets(p);
+        const bool unitary = p.unitary != 0;
         const float inv = 1.0f / static_cast<float>(frames);
 
         // Line lengths: each glides towards its target, most of the way in about half a second (a
@@ -71,10 +78,26 @@ public:
             d0[j] = from + depthNow + m0;
             d1[j] = length[j] + depth + m1;
             // Each line's decay follows its length as it is now, so the decay time is right while the
-            // lengths move.
-            for (int b = 0; b < 3; ++b) targetGain[j][b] = static_cast<float>(std::exp(decayRate[b] * length[j]));
+            // lengths move. A unitary room's lines are pure delays in the middle band (its decay is the
+            // feedback gain's) and only shape the other bands relative to it.
+            for (int b = 0; b < 3; ++b) {
+                const double rate = unitary ? decayRate[b] - decayRate[1] : decayRate[b];
+                targetGain[j][b] = static_cast<float>(std::exp(rate * length[j]));
+            }
         }
         depthNow = depth;
+        double meanLength = 0;
+        for (int j = 0; j < N; ++j) meanLength += length[j];
+        meanLength /= N;
+        targetFeedback = unitary ? static_cast<float>(std::exp(decayRate[1] * meanLength)) : 0.0f;
+        // The summed sends into a unitary room hear only its reverberant part, whose energy is
+        // N (1 - g²) for an input on every line; scaled to the energy a normal room's tail of the
+        // same decay holds (rt / kReferenceDecay of the input's).
+        {
+            const double g = targetFeedback;
+            const double rt = std::clamp<double>(std::isfinite(p.decay[1]) ? p.decay[1] : 2, 0.1, 30);
+            targetObjectGain = static_cast<float>(std::sqrt(rt / kReferenceDecay / (N * std::max(1e-6, 1 - g * g))));
+        }
 
         // The decay gains and the input gain move a little towards their targets each block (about
         // 50 ms to settle), so a new decay never clicks.
@@ -82,6 +105,8 @@ public:
         for (int j = 0; j < N; ++j)
             for (int b = 0; b < 3; ++b) gain[j][b] += a * (targetGain[j][b] - gain[j][b]);
         inputGain += a * (targetInputGain - inputGain);
+        feedback += a * (targetFeedback - feedback);
+        objectGain += a * (targetObjectGain - objectGain);
         diffusion += a * (targetDiffusion - diffusion);
 
         // Pre-delay: write the block, then read it back at the pre-delay (crossfading to a new one).
@@ -130,7 +155,7 @@ public:
                 in = y;
                 if (++apPos[i] == apLen[i]) apPos[i] = 0;
             }
-            in *= inputGain;
+            in *= unitary ? objectGain : inputGain;
 
             // Read every line, filter it (three-band decay), and send it out.
             const float t = static_cast<float>(n + 1) * inv;
@@ -157,7 +182,7 @@ public:
                 lp2[j] += c2 * (lp2a[j] - lp2[j]);
                 const float s = gain[j][0] * lp1[j] + gain[j][1] * (lp2[j] - lp1[j]) + gain[j][2] * (y - lp2[j]);
                 v[j] = s;
-                out[j][n] = s;
+                if (!unitary) out[j][n] = s;
             }
             // Mix them (a fast Walsh-Hadamard transform, scaled to be lossless) and write them back
             // with the input, which goes into every line with its own sign.
@@ -170,9 +195,24 @@ public:
                     }
                 }
             }
-            for (int j = 0; j < N; ++j) {
-                float *line = memory + static_cast<size_t>(j) * lineSize;
-                line[lineWrite & mask] = v[j] * kScale + (inputSign(j) ? -in : in);
+            if (unitary) {
+                const float g = feedback;
+                for (int j = 0; j < N; ++j) {
+                    const float m = v[j] * kScale;
+                    const float object = inputSign(j) ? -in : in;
+                    const float u = object + (lineIn && lineIn[j] ? lineIn[j][n] : 0.0f);
+                    const float w = u - g * m;
+                    float *line = memory + static_cast<size_t>(j) * lineSize;
+                    line[lineWrite & mask] = w;
+                    // The all-pass's output, less its instantaneous part for the summed sends (they
+                    // get the tail only, like a normal room's).
+                    out[j][n] = g * (w - object) + m;
+                }
+            } else {
+                for (int j = 0; j < N; ++j) {
+                    float *line = memory + static_cast<size_t>(j) * lineSize;
+                    line[lineWrite & mask] = v[j] * kScale + (inputSign(j) ? -in : in) + (lineIn && lineIn[j] ? lineIn[j][n] : 0.0f);
+                }
             }
             ++lineWrite;
         }
@@ -204,6 +244,8 @@ private:
     float gain[N][3] = {}, targetGain[N][3] = {};
     double decayRate[3] = {}; // ln of the gain per sample of line, per band
     float inputGain = 0, targetInputGain = 0;
+    float feedback = 0, targetFeedback = 0;       // a unitary room's feedback gain g
+    float objectGain = 0, targetObjectGain = 0;   // a unitary room's gain on the summed sends
     float diffusion = 0, targetDiffusion = 0;
     float lp1[N] = {}, lp2[N] = {}, lp1a[N] = {}, lp2a[N] = {};
     float interp[N] = {}; // each line's all-pass interpolator's last output
@@ -255,6 +297,19 @@ private:
         }
         inputGain = targetInputGain;
         diffusion = targetDiffusion;
+        {
+            double meanLength = 0;
+            for (int j = 0; j < N; ++j) meanLength += length[j];
+            meanLength /= N;
+            const double g = p.unitary ? std::exp(decayRate[1] * meanLength) : 0.0;
+            const double rt = std::clamp<double>(std::isfinite(p.decay[1]) ? p.decay[1] : 2, 0.1, 30);
+            feedback = targetFeedback = static_cast<float>(g);
+            objectGain = targetObjectGain = static_cast<float>(std::sqrt(rt / kReferenceDecay / (N * std::max(1e-6, 1 - g * g))));
+            if (p.unitary)
+                for (int j = 0; j < N; ++j)
+                    for (int b = 0; b < 3; ++b) gain[j][b] = targetGain[j][b] =
+                        static_cast<float>(std::exp((decayRate[b] - decayRate[1]) * length[j]));
+        }
         depthNow = depthFor(p.modulation);
         predelay = std::clamp<double>(p.predelay, 0, FERAL_ROOM_MAX_PREDELAY * fs);
         fadeLeft = 0;

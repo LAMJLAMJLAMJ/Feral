@@ -262,6 +262,11 @@ public final class RenderState {
         precondition(feral_state_add_room_send(live, Int32(input), Int32(room), gain) == 0, "input or room out of range")
     }
 
+    /// Sends an input's room send straight into one of the room's lines (nil: back into the sum).
+    public func setRoomSendLine(input: Int, room: Int, line: Int?) {
+        precondition(feral_state_set_room_send_line(live, Int32(input), Int32(room), Int32(line ?? -1)) == 0, "room send line out of range")
+    }
+
     /// One of a room's tail lines to an output, linear.
     public func addRoomOutput(room: Int, line: Int, output: Int, gain: Float) {
         precondition(feral_state_add_room_output(live, Int32(room), Int32(line), Int32(output), gain) == 0, "room output out of range")
@@ -307,12 +312,15 @@ public struct RoomParams: Equatable {
     public var lineLength: Double
     public var diffusion = 0.7
     public var modulation = 0.5
+    /// A unitary (all-pass) room, for room mics (see feral_room_params.unitary).
+    public var unitary = false
 
     public init(sampleRate: Double) { lineLength = 0.02 * sampleRate }
 
     public static func == (a: RoomParams, b: RoomParams) -> Bool {
         a.on == b.on && a.decay == b.decay && a.crossoverLowHz == b.crossoverLowHz && a.crossoverHighHz == b.crossoverHighHz
             && a.predelay == b.predelay && a.lineLength == b.lineLength && a.diffusion == b.diffusion && a.modulation == b.modulation
+            && a.unitary == b.unitary
     }
 
     var cValue: feral_room_params {
@@ -324,6 +332,7 @@ public struct RoomParams: Equatable {
         p.line_length = Float(lineLength)
         p.diffusion = Float(diffusion)
         p.modulation = Float(modulation)
+        p.unitary = unitary ? 1 : 0
         return p
     }
 }

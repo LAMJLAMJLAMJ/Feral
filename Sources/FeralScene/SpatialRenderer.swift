@@ -302,11 +302,24 @@ public final class SpatialRenderer {
         }
         // In 2 ms steps (rounded up), so a moving source doesn't keep the tail's pre-delay crossfading.
         latestDirect = latestDirect.map { ($0 / 0.002).rounded(.up) * 0.002 }
+        // Room mics' rooms are unitary, each mic on a line of its own (Poletti's all-pass, so the loop
+        // through the room and back into the mics gains decay without colouration); past
+        // FERAL_ROOM_LINES mics, lines are shared.
+        var micLines: [Int: Int] = [:]   // source index: line
+        var micRooms = Set<Int>()
+        var nextLine = [Int](repeating: 0, count: rooms.count)
+        for (i, rv) in reverbs.enumerated() where sources[i].roomMic == true {
+            guard let rv, rv.send != 0, rooms.indices.contains(rv.room) else { continue }
+            micRooms.insert(rv.room)
+            micLines[i] = nextLine[rv.room] % Int(FERAL_ROOM_LINES)
+            nextLine[rv.room] += 1
+        }
         for (k, room) in rooms.enumerated() {
             let r = room.config
             let on = r.on && !room.outputs.isEmpty
             var p = RoomParams(sampleRate: sampleRate)
             p.on = on
+            p.unitary = micRooms.contains(k)
             p.decay = (r.decayS * r.lowDecay, r.decayS, r.decayS * r.highDecay)
             p.predelay = min(r.predelayMS / 1000 + latestDirect[k], Double(FERAL_ROOM_MAX_PREDELAY)) * sampleRate
             p.lineLength = min(max(r.meanFreeTime(speedOfSound: c), Double(FERAL_ROOM_MIN_LINE)), Double(FERAL_ROOM_MAX_LINE)) * sampleRate
@@ -326,7 +339,10 @@ public final class SpatialRenderer {
         for (i, source) in sources.enumerated() {
             guard let rv = reverbs[i], source.input >= 1, source.input <= config.inputs else { continue }
             let input = source.input - 1
-            if rv.send != 0 { state.addRoomSend(input: input, room: rv.room, gain: rv.send) }
+            if rv.send != 0 {
+                state.addRoomSend(input: input, room: rv.room, gain: rv.send)
+                if let line = micLines[i] { state.setRoomSendLine(input: input, room: rv.room, line: line) }
+            }
             guard !rv.reflections.isEmpty else { continue }
             state.setReflections(input: input, delays: rv.reflections.map { $0.delay * sampleRate },
                                  gains: rv.reflections.map(\.gain), filter: rooms[rv.room].filter)
@@ -378,7 +394,17 @@ public final class SpatialRenderer {
 
     private func computeTaps(source index: Int) -> [Tap] {
         let source = sources[index]
-        if source.mute || source.roomMic == true { return [] }
+        if source.mute { return [] }
+        if source.roomMic == true {
+            // A room mic plays on the speakers only through its Early Matrix: each crosspoint a gain
+            // (with the mic's own, held at roomMicMaxSendDB like its room send) and a delay, no reverb.
+            return (source.early ?? []).compactMap { e -> Tap? in
+                guard e.output >= 1, e.output <= config.outputs else { return nil }
+                let db = min(source.gainDB + e.gainDB, config.roomMicMaxSendDB)
+                return Tap(output: e.output - 1, group: "Early", delayed: true, gain: Float(pow(10, db / 20)),
+                           delay: max(0, e.delayMS) / 1000)
+            }
+        }
         let p = source.position.c
         let sourceGain = pow(10, source.gainDB / 20)
         var result: [Tap] = []

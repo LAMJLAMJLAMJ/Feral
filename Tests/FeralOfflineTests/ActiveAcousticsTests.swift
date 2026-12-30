@@ -131,6 +131,40 @@ final class VirtualVenueExampleTests: XCTestCase {
             _ = try muted.apply(.setSource(source: m))
         }
         let dry = try energies(muted)
-        XCTAssertGreaterThan(wet[2], 10 * dry[2], "the mics lengthen the decay: with \(wet), muted \(dry)")
+        // The unitary rooms add little early on and much more later: about 10 dB at 2-3 s, 17 dB at 3-4 s.
+        XCTAssertGreaterThan(wet[3], 10 * dry[3], "the mics lengthen the decay: with \(wet), muted \(dry)")
+        // The report sees it as stable, close to the safe limit (micGainDB 10).
+        let report = state.engineConfig(base: config).activeAcousticsReport()
+        XCTAssertEqual(report.mics.count, 4)
+        XCTAssertNotNil(report.loopDB)
+        XCTAssertTrue([.ok, .close].contains(report.status), "\(report.summary)")
+    }
+
+    /// The estimate errs on the safe side: what it calls unstable may still decay, but what decays
+    /// clearly must not be called unstable, and what runs away must be.
+    func testTheReportIsConservativeAgainstTheSimulation() throws {
+        let (config, state) = try example()
+        func run(_ gain: Double) throws -> (ActiveAcousticsReport, [Double]) {
+            var b = config
+            b.virtualVenue?.micGainDB = gain
+            let c = state.engineConfig(base: b)
+            let n = Int(16 * c.sampleRate)
+            var impulse = [Float](repeating: 0, count: n)
+            impulse[0] = 1
+            let y = try OfflineRenderer(config: c).render(length: n, input: [impulse])
+            let w = Int(4 * c.sampleRate)
+            let e = stride(from: 0, to: n - w + 1, by: w).map { start in
+                y.reduce(0.0) { sum, ch in sum + ch[start..<start + w].reduce(0.0) { $0 + Double($1) * Double($1) } }
+            }
+            return (c.activeAcousticsReport(), e)
+        }
+        let (low, eLow) = try run(4)
+        XCTAssertEqual(low.status, .ok, low.summary)
+        XCTAssertLessThan(eLow.last! / eLow[0], 1e-6)
+        let (high, eHigh) = try run(20)
+        XCTAssertEqual(high.status, .unstable, high.summary)
+        // The mics clip at +12 dBFS, so a runaway loop holds at that level instead of growing.
+        XCTAssertGreaterThan(eHigh.last!, 0.5 * eHigh[0], "at +20 dB the loop does not die away: \(eHigh)")
+        XCTAssertGreaterThan(high.loopDB!, low.loopDB! + 15.9)
     }
 }

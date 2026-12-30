@@ -4,6 +4,7 @@
 //   feral-cli check                                 run the known-answer checks
 //   feral-cli bench                                 time the render core at 128 x 128, with and without reverb
 //   feral-cli taps    [--config PATH]               every source's gain and delay per speaker
+//   feral-cli acoustics [--config PATH]             the room mics and their loop gain (active acoustics)
 //   feral-cli impulse [--config PATH] [--source N]  render an impulse and measure what each output gets
 //   feral-cli render  [--config PATH] [IN.wav] OUT.wav [--seconds S] [--tail S]
 //   feral-cli show import OUT.feralshow [--config PATH]   make a show from engine.json's layout keys
@@ -167,6 +168,31 @@ case "taps":
             }
         }
     } catch { fail("\(error)") }
+
+case "acoustics":
+    let config = loadConfig()
+    let r = config.activeAcousticsReport()
+    print(r.summary)
+    func f(_ v: Double?, _ format: String = "%+.1f") -> String { v.map { String(format: format, $0) } ?? "-" }
+    if !r.mics.isEmpty {
+        print("\n" + pad("input", 7) + pad("name", 16) + pad("room", 14) + pad("line", 6) + pad("send dB", 9) + pad("early", 7)
+              + pad("early dB", 10) + pad("nearest m", 11) + "loop dB")
+        for m in r.mics {
+            print(pad(String(m.input), 7) + pad(m.name ?? "", 16) + pad(m.room ?? "-", 14) + pad(m.line.map { String($0 + 1) } ?? "-", 6)
+                  + pad(f(m.sendDB), 9) + pad(String(m.earlyPaths), 7) + pad(f(m.earlyDB), 10) + pad(f(m.nearestSpeaker, "%.1f"), 11)
+                  + f(m.loopDB) + (m.mute ? "  (muted)" : ""))
+        }
+    }
+    for room in r.rooms {
+        print("\nroom \(room.name): \(room.mics) mic(s), unitary, decay \(f(room.decayS, "%.2f")) s"
+              + (room.venueDecayS.map { String(format: ", venue %.2f s, ratio %.2f", $0, room.ratio ?? 0) } ?? "")
+              + (room.maxRatio.map { String(format: ", double slope above %.2f", $0) } ?? ""))
+    }
+    if r.loopDB != nil {
+        print("\nchannels \(r.channels), speakers \(r.speakers); loop \(f(r.loopDB)) dB; Poletti 50 % limit \(f(r.limitDB)) dB, "
+              + "safe (1 in 1000) \(f(r.safeDB)) dB; margin \(f(r.marginDB)) dB; power gain \(f(r.powerGainDB)) dB; \(r.status.rawValue)")
+    }
+    for n in r.notes { print("note: \(n)") }
 
 case "impulse":
     var config = loadConfig()

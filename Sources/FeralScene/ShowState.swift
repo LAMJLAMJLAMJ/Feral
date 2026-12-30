@@ -54,6 +54,8 @@ public enum Command: Codable, Equatable {
     case setMotionTransport(tempo: MotionTempo, scenes: [MotionScene], timecodeTriggers: [TimecodeTrigger])
     /// Changes rooms' sound (a snapshot recall's fade); rooms that no longer exist are skipped.
     case updateRooms(updates: [RoomValues])
+    /// Mutes or unmutes every room mic's Early Matrix (the matrix's global mute).
+    case setEarlyMute(mute: Bool)
 
     /// The sources whose values the command sets directly, so a fade running on them stops.
     public var touchedSources: [UUID] {
@@ -416,6 +418,10 @@ public struct ShowState: Equatable {
             try checkMotion(m)
             show.motion = m
             return .none
+        case .setEarlyMute(let mute):
+            show.earlyMute = mute ? true : nil
+            return .sources(show.sources.filter { $0.roomMic && !$0.early.isEmpty }.map(\.id))
+
         case .updateRooms(let updates):
             var changed = false
             for u in updates {
@@ -470,6 +476,18 @@ public struct ShowState: Equatable {
         if let r = s.reverb {
             try r.check("source \(s.label)")
             if let id = r.room, room(id) == nil { throw ConfigError("source \(s.label) plays into room \(id), which does not exist") }
+        }
+        guard s.early.isEmpty || s.roomMic else { throw ConfigError("source \(s.label): only a room mic has an Early Matrix") }
+        guard Set(s.early.map(\.speaker)).count == s.early.count else {
+            throw ConfigError("source \(s.label): the Early Matrix has two crosspoints to one speaker")
+        }
+        for e in s.early {
+            guard e.gainDB.isFinite, (-80...12).contains(e.gainDB) else {
+                throw ConfigError("source \(s.label): Early Matrix gains must be from -80 to 12 dB")
+            }
+            guard e.delayMS.isFinite, (0...EarlyPath.maxDelayMS).contains(e.delayMS) else {
+                throw ConfigError("source \(s.label): Early Matrix delays must be from 0 to \(Int(EarlyPath.maxDelayMS)) ms")
+            }
         }
     }
 
@@ -708,6 +726,13 @@ public struct ShowState: Equatable {
                              invert: s.invert, delayMS: s.delayMS, link: stereoPartner(of: s.id).flatMap { source($0)?.input })
         c.roomMic = true
         c.gate = s.gate
+        if show.earlyMute != true {
+            let early = s.early.compactMap { e -> EarlyTapConfig? in
+                guard !e.mute, let sp = speaker(e.speaker) else { return nil }
+                return EarlyTapConfig(output: sp.output, gainDB: e.gainDB, delayMS: e.delayMS)
+            }
+            if !early.isEmpty { c.early = early }
+        }
         if let r = s.reverb, let id = r.room, let k = show.rooms.firstIndex(where: { $0.id == id }) {
             c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB, earlyDB: nil)
         }

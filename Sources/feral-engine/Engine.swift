@@ -75,6 +75,7 @@ final class Engine {
     private var listenSolo: [UUID] = []
     private var listenPFL: [UUID] = []
     private var monitorInfo = "off"
+    private var acoustics: ActiveAcousticsReport?
     /// What the monitor was last built from, so a change elsewhere does not rebuild it.
     private struct MonitorKey: Equatable {
         var settings: MonitorSettings?
@@ -239,6 +240,7 @@ final class Engine {
                     try publishLayout(fadeFrames: 0, quiet: true)
                 }
             }
+            rebuildVenue()
         case .layout(let crossfade):
             // Check the new layout renders before keeping it.
             let previous = scene
@@ -271,6 +273,7 @@ final class Engine {
     /// Hands the core the virtual venue for the show as it is now (mics, performers and speakers
     /// where they stand), when engine.json turns it on; logs when what it simulates changes.
     private func rebuildVenue() {
+        rebuildAcoustics()
         let next: VenueSpec? = config.virtualVenue.flatMap { $0.on ? $0.venue(for: renderConfig) : nil }.flatMap { $0.isOn ? $0 : nil }
         guard next != venue else { return }
         let wasOn = venue != nil
@@ -287,6 +290,27 @@ final class Engine {
             log("virtual venue: simulating \(v.mics.count) room mic(s) on input(s) \(inputs), hearing \(speakers) speaker(s) "
                 + "and \(performers) performer(s); those inputs play the simulation, not the card")
         }
+    }
+
+    /// Works out the Active Acoustics report again (room mics, their loop against Poletti's limits);
+    /// logs and tells the clients when it changed.
+    private func rebuildAcoustics() {
+        let report = renderConfig.activeAcousticsReport()
+        let next: ActiveAcousticsReport? = report.mics.isEmpty ? nil : report
+        guard next != acoustics else { return }
+        let before = acoustics
+        acoustics = next
+        if let r = next {
+            // The status, the margin to a tenth of a dB, or the mics: worth a line.
+            if before?.status != r.status || before?.marginDB.map({ ($0 * 10).rounded() }) != r.marginDB.map({ ($0 * 10).rounded() })
+                || before?.mics.count != r.mics.count {
+                log(r.summary)
+                for note in r.notes where !(before?.notes.contains(note) ?? false) { log("  \(note)") }
+            }
+        } else if before != nil {
+            log("active acoustics: no room mics")
+        }
+        broadcastStatus()
     }
 
     // MARK: - The monitor
@@ -751,7 +775,7 @@ final class Engine {
         return EngineStatus(version: version, showPath: showURL.path, unsaved: unsaved, currentCue: currentCue,
                             nextCue: scene.cue(after: currentCue)?.id, fading: fades.flatMap { $0.fade.sources }, audio: audio,
                             owners: owners, osc: oscState, midi: midiState, oscPort: osc?.port, solo: listenSolo, pfl: listenPFL,
-                            monitor: config.monitor, monitorInfo: monitorInfo)
+                            monitor: config.monitor, monitorInfo: monitorInfo, acoustics: acoustics)
     }
 
     private func broadcastStatus() {
@@ -1044,6 +1068,7 @@ final class Engine {
         case .setMotionTransport(let tempo, _, let triggers):
             return String(format: "set the motion tempo to %.1f BPM, clock %@, %d timecode trigger(s)", tempo.bpm, tempo.sync.label, triggers.count)
         case .updateRooms(let u): return "changed \(u.count) room(s)"
+        case .setEarlyMute(let m): return m ? "muted the Early Matrix" : "unmuted the Early Matrix"
         case .setAudience(let a): return "set \(a.count) audience area(s)"
         case .setSpeakerSet(let s): return "set speaker set \(s.label)"
         case .removeSpeakerSet: return "removed a speaker set"
