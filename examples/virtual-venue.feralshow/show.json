@@ -1,0 +1,465 @@
+{
+  "control" : {
+    "admBox" : {
+      "max" : [
+        10,
+        20,
+        10
+      ],
+      "min" : [
+        -10,
+        -2,
+        0
+      ]
+    },
+    "triggers" : [
+
+    ]
+  },
+  "cues" : [
+    {
+      "autoFollow" : false,
+      "id" : "2D2BE3F3-3B7C-57E4-95A7-F0ED971105C7",
+      "motion" : [
+
+      ],
+      "name" : "Preset: centre",
+      "number" : "1",
+      "reclaim" : false,
+      "snapshot" : "7291E44A-BA94-592C-B084-069909DD2D38"
+    },
+    {
+      "autoFollow" : false,
+      "id" : "700A9B36-C534-5D28-A121-05FEB63740AE",
+      "motion" : [
+
+      ],
+      "name" : "Walk to stage left",
+      "number" : "2",
+      "reclaim" : false,
+      "snapshot" : "15686815-1CB1-5DEB-937D-F8A99B929565"
+    },
+    {
+      "autoFollow" : true,
+      "id" : "B91A7065-6CB6-5B69-92F1-135E7B55AAE1",
+      "motion" : [
+
+      ],
+      "name" : "Out into the house",
+      "number" : "3",
+      "reclaim" : false,
+      "snapshot" : "41795BAD-A415-5002-9EA4-C79542A92921"
+    },
+    {
+      "autoFollow" : false,
+      "id" : "1C7753B3-E029-5C82-B37F-CB8F71BDF51B",
+      "motion" : [
+
+      ],
+      "name" : "Back to stage right",
+      "number" : "3.5",
+      "reclaim" : false,
+      "snapshot" : "0BD475F3-F3CB-558E-BE62-4A4DFDD1D98A"
+    },
+    {
+      "autoFollow" : false,
+      "fadeSeconds" : 4,
+      "id" : "CDC963F0-6178-52E0-B51F-A5F60A8F02C4",
+      "motion" : [
+
+      ],
+      "name" : "Home",
+      "number" : "4",
+      "reclaim" : false,
+      "snapshot" : "7291E44A-BA94-592C-B084-069909DD2D38"
+    }
+  ],
+  "groups" : [
+    {
+      "blur" : 0.5,
+      "calculateDelays" : true,
+      "calculateLevels" : true,
+      "fixedLevelDB" : 0,
+      "gainDB" : 0,
+      "id" : "CD7C42F5-5337-55D8-A501-82DEBD06DFAE",
+      "name" : "Main",
+      "neighbours" : 3,
+      "number" : 1,
+      "panLawDB" : 3,
+      "precedenceMS" : 10,
+      "renderer" : "delay",
+      "rolloff" : 1,
+      "rolloffDB" : 6,
+      "speakers" : [
+        "A544AA59-C6B0-59A9-AEEC-7D15D707D50F",
+        "A2CFC6C6-3097-50F4-896A-1F3A4DFAA3F5",
+        "47A24AA5-C2A1-5910-982D-524209E998E7",
+        "19D45A67-0FB2-55E9-A9CC-4D879575D0F3",
+        "FB336221-676C-5EE9-8D7D-15F03C674F8F",
+        "4E5E83B4-179A-5638-8A07-20802374A2F6",
+        "A1800A06-55C5-52EA-8940-E7F15CD5692D",
+        "A940039D-3970-5528-A5BE-CF09D469983D",
+        "0D6632A9-F52C-57C4-A026-CD068F3FE9D6",
+        "CF6A7D53-7CF7-5C83-ABE7-DFCB9B5430DD",
+        "6AD85EA5-5821-522E-A05C-619E57D27A5F",
+        "E6303D19-4FB0-5ADC-B286-9004A2D549FE",
+        "4343BF10-63AC-5A71-82B2-715F2FDAD049",
+        "0C564987-8347-521F-B6A6-3B4A45574B69",
+        "F2B186A4-B0AE-5A5F-B5F7-4A98F24B5B8A",
+        "11EAB758-0CEB-5DB2-85FF-2BA3F836440C"
+      ],
+      "spread" : 30,
+      "tightness" : 1,
+      "weightsDB" : {
+
+      }
+    },
+    {
+      "blur" : 0.5,
+      "calculateDelays" : true,
+      "calculateLevels" : true,
+      "fixedLevelDB" : 0,
+      "gainDB" : 0,
+      "id" : "EDE1B9A6-9C24-5BD6-AF1C-2BF034CD8FF0",
+      "name" : "Overheads",
+      "neighbours" : 3,
+      "number" : 2,
+      "panLawDB" : 3,
+      "precedenceMS" : 10,
+      "reference" : [
+        0,
+        12,
+        1.2
+      ],
+      "renderer" : "vbap",
+      "rolloff" : 1,
+      "rolloffDB" : 6,
+      "speakers" : [
+        "6D7FB758-5AE7-5679-BC74-8FB9D99313CA",
+        "2501411E-A8A1-584B-8E70-3B47B6132FBF",
+        "3DB1C7F8-CADD-5838-BF78-50A369481E04",
+        "264D41FA-5FFE-5AD5-914B-B27CB4DF7ED2",
+        "C292CA1E-FD52-59DC-94B7-63C9EB046926",
+        "8B34D2A7-5100-5C34-939D-0B8527844112",
+        "50325981-6AE6-55B4-AFC1-9F174A6A02B8",
+        "693B864A-6A11-5E1D-8669-B4A3AAAB7113"
+      ],
+      "spread" : 30,
+      "tightness" : 1,
+      "weightsDB" : {
+
+      }
+    }
+  ],
+  "motion" : {
+    "scenes" : [
+
+    ],
+    "tempo" : {
+      "beatsPerBar" : 4,
+      "bpm" : 120,
+      "chase" : false,
+      "fps" : 25,
+      "speed" : 1,
+      "sync" : "none"
+    },
+    "timecodeTriggers" : [
+
+    ],
+    "tracks" : [
+
+    ]
+  },
+  "name" : "Virtual venue",
+  "rooms" : [
+    {
+      "absorption" : 0.25,
+      "decayS" : 2.2,
+      "depth" : 40,
+      "diffusion" : 0.7,
+      "earlyDB" : 0,
+      "height" : 16,
+      "highDecay" : 0.6,
+      "id" : "5A1E0000-0000-4000-8000-000000000001",
+      "levelDB" : -6,
+      "lowDecay" : 1.2,
+      "modulation" : 0.5,
+      "mute" : false,
+      "name" : "Hall",
+      "number" : 1,
+      "predelayMS" : 15,
+      "speakers" : [
+
+      ],
+      "useSpeakerSubset" : false,
+      "width" : 28
+    }
+  ],
+  "schema" : 1,
+  "snapshots" : [
+    {
+      "curve" : "sCurve",
+      "fadeSeconds" : 0,
+      "id" : "7291E44A-BA94-592C-B084-069909DD2D38",
+      "name" : "Centre stage",
+      "number" : 1,
+      "rooms" : [
+
+      ],
+      "sources" : [
+        {
+          "id" : "B8152478-8002-5045-BEA3-420AA53D6CC6",
+          "values" : {
+            "position" : [
+              0,
+              2,
+              1.6
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "curve" : "sCurve",
+      "fadeSeconds" : 6,
+      "id" : "15686815-1CB1-5DEB-937D-F8A99B929565",
+      "name" : "Stage left",
+      "number" : 2,
+      "rooms" : [
+
+      ],
+      "sources" : [
+        {
+          "id" : "B8152478-8002-5045-BEA3-420AA53D6CC6",
+          "values" : {
+            "position" : [
+              -8,
+              2,
+              1.6
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "curve" : "sCurve",
+      "fadeSeconds" : 10,
+      "id" : "41795BAD-A415-5002-9EA4-C79542A92921",
+      "name" : "Into the house",
+      "number" : 3,
+      "rooms" : [
+
+      ],
+      "sources" : [
+        {
+          "id" : "B8152478-8002-5045-BEA3-420AA53D6CC6",
+          "values" : {
+            "position" : [
+              0,
+              16,
+              1.6
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "curve" : "sCurve",
+      "fadeSeconds" : 8,
+      "id" : "0BD475F3-F3CB-558E-BE62-4A4DFDD1D98A",
+      "name" : "Stage right",
+      "number" : 4,
+      "rooms" : [
+
+      ],
+      "sources" : [
+        {
+          "id" : "B8152478-8002-5045-BEA3-420AA53D6CC6",
+          "values" : {
+            "position" : [
+              8,
+              2,
+              1.6
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "sourceGroups" : [
+
+  ],
+  "sources" : [
+    {
+      "delayMS" : 0,
+      "gainDB" : 0,
+      "id" : "B8152478-8002-5045-BEA3-420AA53D6CC6",
+      "input" : 1,
+      "invert" : false,
+      "lfeDB" : -10,
+      "mute" : false,
+      "name" : "Test",
+      "number" : 1,
+      "position" : [
+        0,
+        2,
+        1.6
+      ],
+      "reverb" : {
+        "early" : true,
+        "earlyDB" : 0,
+        "room" : "5A1E0000-0000-4000-8000-000000000001",
+        "sendDB" : -6
+      },
+      "sends" : [
+        {
+          "gainDB" : 0,
+          "group" : "CD7C42F5-5337-55D8-A501-82DEBD06DFAE"
+        },
+        {
+          "gainDB" : -6,
+          "group" : "EDE1B9A6-9C24-5BD6-AF1C-2BF034CD8FF0"
+        }
+      ],
+      "trimDB" : 0,
+      "width" : 0
+    },
+    {
+      "delayMS" : 0,
+      "gainDB" : 0,
+      "id" : "7300B448-C648-589A-98F3-19B298D49FCE",
+      "input" : 2,
+      "invert" : false,
+      "mute" : false,
+      "name" : "Vox",
+      "number" : 2,
+      "position" : [
+        -3,
+        1,
+        1.6
+      ],
+      "reverb" : {
+        "early" : true,
+        "earlyDB" : 0,
+        "room" : "5A1E0000-0000-4000-8000-000000000001",
+        "sendDB" : -6
+      },
+      "sends" : [
+        {
+          "gainDB" : 0,
+          "group" : "CD7C42F5-5337-55D8-A501-82DEBD06DFAE"
+        }
+      ],
+      "trimDB" : 0,
+      "width" : 0
+    },
+    {
+      "delayMS" : 0,
+      "gainDB" : 0,
+      "id" : "5A1E0000-0000-4000-8000-000000000010",
+      "input" : 3,
+      "invert" : false,
+      "mute" : false,
+      "name" : "Room mic 1",
+      "number" : 3,
+      "position" : [
+        -6,
+        9,
+        6
+      ],
+      "reverb" : {
+        "early" : false,
+        "earlyDB" : 0,
+        "room" : "5A1E0000-0000-4000-8000-000000000001",
+        "sendDB" : 0
+      },
+      "roomMic" : true,
+      "sends" : [
+
+      ],
+      "trimDB" : 0,
+      "width" : 0
+    },
+    {
+      "delayMS" : 0,
+      "gainDB" : 0,
+      "id" : "5A1E0000-0000-4000-8000-000000000011",
+      "input" : 4,
+      "invert" : false,
+      "mute" : false,
+      "name" : "Room mic 2",
+      "number" : 4,
+      "position" : [
+        6,
+        9,
+        6
+      ],
+      "reverb" : {
+        "early" : false,
+        "earlyDB" : 0,
+        "room" : "5A1E0000-0000-4000-8000-000000000001",
+        "sendDB" : 0
+      },
+      "roomMic" : true,
+      "sends" : [
+
+      ],
+      "trimDB" : 0,
+      "width" : 0
+    },
+    {
+      "delayMS" : 0,
+      "gainDB" : 0,
+      "id" : "5A1E0000-0000-4000-8000-000000000012",
+      "input" : 5,
+      "invert" : false,
+      "mute" : false,
+      "name" : "Room mic 3",
+      "number" : 5,
+      "position" : [
+        -6,
+        16,
+        6
+      ],
+      "reverb" : {
+        "early" : false,
+        "earlyDB" : 0,
+        "room" : "5A1E0000-0000-4000-8000-000000000001",
+        "sendDB" : 0
+      },
+      "roomMic" : true,
+      "sends" : [
+
+      ],
+      "trimDB" : 0,
+      "width" : 0
+    },
+    {
+      "delayMS" : 0,
+      "gainDB" : 0,
+      "id" : "5A1E0000-0000-4000-8000-000000000013",
+      "input" : 6,
+      "invert" : false,
+      "mute" : false,
+      "name" : "Room mic 4",
+      "number" : 6,
+      "position" : [
+        6,
+        16,
+        6
+      ],
+      "reverb" : {
+        "early" : false,
+        "earlyDB" : 0,
+        "room" : "5A1E0000-0000-4000-8000-000000000001",
+        "sendDB" : 0
+      },
+      "roomMic" : true,
+      "sends" : [
+
+      ],
+      "trimDB" : 0,
+      "width" : 0
+    }
+  ]
+}

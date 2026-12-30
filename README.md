@@ -284,7 +284,7 @@ For the headphone monitor, open Audio > Patch, Outputs, patch the last two rows 
 
 `max/FeralTest.maxpat` does all of this in one patch: test sources, a plan to drag sources over OSC, source and room controls, meters for every output and the headphones. See `max/README.md` for its setup.
 
-**Room mics through the virtual venue:** `examples/virtual-venue.json` is the BlackHole example with 6 inputs and the virtual venue on. Make sources 3 to 6 room mics in the app (Input > Room mic), place them around the audience, and give the show a room. The engine log says which inputs it simulates. Max plays the performer into `dac~` 1-2 as before, and Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
+**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +4 dB: clearly longer than the Hall alone, and stable. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
 
 `feral-engine devices` gives the exact name and channel count. With BlackHole 16ch, the 26-output example does not fit: use `"outputs": 14`, `"firstOutputChannel": 3` and a smaller show. With 128ch you can go up to 64 in and 64 out. BlackHole runs on its own clock, which is fine for testing but is not what a show would use.
 

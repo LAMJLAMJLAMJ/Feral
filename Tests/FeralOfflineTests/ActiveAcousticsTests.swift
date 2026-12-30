@@ -82,3 +82,55 @@ final class ActiveAcousticsTests: XCTestCase {
         XCTAssertGreaterThan(wet[1] + wet[2], 2 * (dry[1] + dry[2]), "dry \(dry), with the mics \(wet)")
     }
 }
+
+/// The ready-made test: examples/virtual-venue.json with examples/virtual-venue.feralshow.
+final class VirtualVenueExampleTests: XCTestCase {
+    private func example() throws -> (EngineConfig, ShowState) {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("examples/virtual-venue.json")
+        var config = try EngineConfig.load(from: url)
+        // Installed, the show sits in Shows/ next to engine.json; here it sits beside the example.
+        config.show = "virtual-venue.feralshow"
+        let opened = try ShowFile.open(for: config, configURL: url)
+        XCTAssertTrue(opened.exists)
+        XCTAssertTrue(opened.problems.isEmpty, "\(opened.problems)")
+        return (config, opened.state)
+    }
+
+    func testTheSettingsAndShowLoadTogetherAndTakeANewSource() throws {
+        var (config, state) = try example()
+        let c = state.engineConfig(base: config)
+        try c.validate()
+        XCTAssertEqual(c.virtualVenue.map { $0.venue(for: c).mics.count }, 4)
+        XCTAssertEqual(state.show.rooms.count, 1)
+        // A new source on a free input is accepted, as the app's Add source does.
+        _ = try state.apply(.setSource(source: Source(number: 7, input: 7, position: Position(2, 3, 1.6))))
+        try state.engineConfig(base: config).validate()
+        _ = try SpatialRenderer(config: state.engineConfig(base: config))
+    }
+
+    func testTheExampleMicGainIsStableAndAddsReverb() throws {
+        let (config, state) = try example()
+        func energies(_ s: ShowState) throws -> [Double] {
+            let c = s.engineConfig(base: config)
+            let n = Int(12 * c.sampleRate)
+            var impulse = [Float](repeating: 0, count: n)
+            impulse[0] = 1
+            let y = try OfflineRenderer(config: c).render(length: n, input: [impulse])
+            let w = Int(c.sampleRate)
+            return stride(from: 0, to: n - w + 1, by: w).map { start in
+                y.reduce(0.0) { sum, ch in sum + ch[start..<start + w].reduce(0.0) { $0 + Double($1) * Double($1) } }
+            }
+        }
+        let wet = try energies(state)
+        XCTAssertLessThan(wet.last! / wet[0], 1e-6, "the loop dies away: \(wet)")
+        var muted = state
+        for s in muted.show.sources where s.roomMic {
+            var m = s
+            m.mute = true
+            _ = try muted.apply(.setSource(source: m))
+        }
+        let dry = try energies(muted)
+        XCTAssertGreaterThan(wet[2], 10 * dry[2], "the mics lengthen the decay: with \(wet), muted \(dry)")
+    }
+}
