@@ -138,6 +138,7 @@ final class AudienceTests: XCTestCase {
         let rows = try state.taps(of: a.id)
         XCTAssertEqual(rows.map(\.output), [1, 2, 3])
         XCTAssertEqual(rows.map(\.group), ["Main", "Main", "Top"])
+        XCTAssertEqual(rows.map(\.algorithm), ["robinplus", "robinplus", "dbap"])
         XCTAssertEqual(rows[0].delayMS, 10, accuracy: 1e-9, "the nearest Main speaker: the precedence only")
         XCTAssertGreaterThan(rows[1].delayMS, 10)
         XCTAssertFalse(rows[2].delayed)
@@ -145,5 +146,10 @@ final class AudienceTests: XCTestCase {
         XCTAssertEqual(rows[0].alignmentMS, 2)
         XCTAssertEqual(rows[2].trimDB, -3)
         XCTAssertEqual(try state.taps(of: b.id).map(\.output), [3])
+        // A source sending to a reverb room still lists its direct feeds (it used to fail).
+        let hall = Room(number: 1, name: "Hall")
+        try state.apply(.setRoom(room: hall))
+        try state.apply(.updateSources(updates: [SourceUpdate(id: a.id, values: SourceValues(reverb: SourceReverb(room: hall.id, sendDB: -3)))]))
+        XCTAssertEqual(try state.taps(of: a.id).map(\.output), [1, 2, 3])
     }
 }

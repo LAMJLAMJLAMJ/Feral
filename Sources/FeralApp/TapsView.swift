@@ -65,7 +65,10 @@ private struct TapsList: View {
                 Table(rows) {
                     TableColumn("Out") { r in Text("\(r.output)").monospacedDigit() }.width(36)
                     TableColumn("Speaker") { r in Text(r.speaker).lineLimit(1) }.width(min: 80, ideal: 120)
-                    TableColumn("Group") { r in Text(r.group).lineLimit(1).foregroundStyle(.secondary) }.width(min: 60, ideal: 90)
+                    TableColumn("Group") { r in Text(r.group).lineLimit(1) }.width(min: 60, ideal: 90)
+                    TableColumn("Algorithm") { r in
+                        Text(Renderer(rawValue: r.algorithm)?.title ?? "LFE").lineLimit(1).foregroundStyle(.secondary)
+                    }.width(min: 60, ideal: 110)
                     TableColumn("Level") { r in LevelCell(db: r.levelDB) }.width(min: 120, ideal: 160)
                     TableColumn("Delay") { r in
                         Text(r.delayed ? String(format: "%.2f ms", r.delayMS) : "–").monospacedDigit()

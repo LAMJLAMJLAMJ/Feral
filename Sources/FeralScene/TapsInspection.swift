@@ -7,6 +7,8 @@ public struct TapRow: Equatable, Identifiable {
     public var output: Int
     public var speaker: String
     public var group: String
+    /// The group's algorithm ("robinplus", "vbap", ...; "lfe" for the LFE send).
+    public var algorithm: String
     /// The feed's level in dB (source, send and group gain included); nil for silence.
     public var levelDB: Double?
     /// The feed's delay from the renderer, in milliseconds (0 for groups with no delays).
@@ -28,17 +30,20 @@ extension ShowState {
         if base == nil { b.inputs = Routing.maxChannels; b.outputs = Routing.maxChannels }
         var c = engineConfig(base: b)
         guard index < c.sources.count else { return [] }
-        // Only this source, and no rooms: the direct feeds are all that is asked for.
-        c.sources = [c.sources[index]]
+        // Only this source, and no rooms or reverb sends: the direct feeds are all that is asked for.
+        var one = c.sources[index]
+        one.reverb = nil
+        c.sources = [one]
         c.rooms = []
         c.monitor = nil
         try c.validate()
         let renderer = try SpatialRenderer(config: c)
         let speakers = Dictionary(c.speakers.map { ($0.output, $0) }, uniquingKeysWith: { a, _ in a })
+        let algorithms = Dictionary(c.groups.map { ($0.name, $0.renderer.rawValue) }, uniquingKeysWith: { a, _ in a })
         return renderer.allTaps[0].map { t in
             let s = speakers[t.output + 1]
             return TapRow(output: t.output + 1, speaker: s?.name ?? "output \(t.output + 1)", group: t.group,
-                          levelDB: t.gain == 0 ? nil : 20 * log10(Double(abs(t.gain))), delayMS: t.delay * 1000,
+                          algorithm: algorithms[t.group] ?? "lfe", levelDB: t.gain == 0 ? nil : 20 * log10(Double(abs(t.gain))), delayMS: t.delay * 1000,
                           delayed: t.delayed, alignmentMS: s?.delayMS ?? 0, trimDB: s?.trimDB ?? 0)
         }.sorted { $0.output != $1.output ? $0.output < $1.output : $0.group < $1.group }
     }
