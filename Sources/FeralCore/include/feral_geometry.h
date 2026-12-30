@@ -43,6 +43,54 @@ double feral_speed_of_sound(double celsius);
 void feral_delay_render(const feral_point *speakers, const double *weights, int count, feral_point source,
                         const feral_delay_params *params, float *gains, double *delays);
 
+// ----- Robin Plus (TiMax mode) --------------------------------------------------------------------
+//
+// The Delay renderer's delays are the safe worst case: every speaker waits for its whole distance
+// from the source, which is what it takes for a seat right behind the speaker, on the line from the
+// source. Robin Plus knows where the audience is (seats: points sampled over the audience areas)
+// and gives each speaker the least delay that still keeps it from arriving before the source's own
+// wavefront at any seat:
+//
+//   D_k     = max over seats a of ( |p_s - a| - |p_k - a| )      (never more than |p_s - p_k|)
+//   delay_k = max(0, D_k - D_0) / c + tau_0,     D_0 = min_k D_k unless distance_offset is set
+//   gain_k  = as the Delay renderer (from |p_s - p_k|)
+//
+// So at every seat the speakers arrive at, or after, the source's wavefront plus tau_0, and at least
+// one speaker arrives right then; with no seats it is the Delay renderer exactly.
+
+// Speaker sets (TiMax's speaker types) adjust their speakers on top of that, each speaker by its own
+// set's settings, in dB (0 changes nothing):
+//   distance:   the level falls distance_db per doubling of |p_s - p_k| beyond d_r, in place of the
+//               group's rolloff (below 0: the group's rolloff)
+//   angle:      angle_db per degree between the source and the speaker, seen from the reference point
+//   mix-minus:  the speaker is muted for a source closer to it than mix_minus metres (a live
+//               instrument plays through every other speaker but not the ones right by it,
+//               against feedback); 0 is off. It wins over a fixed level.
+//   over-delay: over_delay seconds more delay on every speaker of the set
+// and two switches: fixed_delay non-zero plays the set's speakers with no calculated delay (only
+// the over-delay), and fixed_level non-zero plays them at level_db (and their weight) whatever
+// the distance, angle or mix-minus.
+
+typedef struct feral_robin_speaker {
+    double distance_db;
+    double angle_db;
+    double mix_minus;
+    double over_delay;
+    int fixed_delay;
+    int fixed_level;
+    double level_db;
+} feral_robin_speaker;
+
+/// The settings with no effect: the group's rolloff, no angle or mix-minus, no over-delay.
+feral_robin_speaker feral_robin_speaker_default(void);
+
+/// Writes count gains and delays (in seconds). weights and sets may be null (all 1, no sets);
+/// reference is the point angles are seen from. With no seats (seat_count 0 or seats null) and no
+/// sets it is feral_delay_render.
+void feral_robin_plus_render(const feral_point *speakers, const double *weights, const feral_robin_speaker *sets,
+                             int count, feral_point source, const feral_delay_params *params, feral_point reference,
+                             const feral_point *seats, int seat_count, float *gains, double *delays);
+
 // ----- DBAP ---------------------------------------------------------------------------------------
 //
 //   g_k = w_k / (|p_s - p_k|^2 + r_s^2) ^ (a / 2),  sum of g_k^2 = 1,  a = R / (20 log10 2)

@@ -222,6 +222,76 @@ void feral_delay_render(const feral_point *speakers, const double *weights, int 
     }
 }
 
+feral_robin_speaker feral_robin_speaker_default(void) { return feral_robin_speaker{-1, 0, 0, 0, 0, 0, 0}; }
+
+void feral_robin_plus_render(const feral_point *speakers, const double *weights, const feral_robin_speaker *sets,
+                             int count, feral_point source, const feral_delay_params *params, feral_point reference,
+                             const feral_point *seats, int seat_count, float *gains, double *delays) {
+    // The levels (and, with no audience, the delays too) start as the Delay renderer's.
+    feral_delay_render(speakers, weights, count, source, params, gains, delays);
+    if (count <= 0) return;
+    auto flat = [&](V3 v) { if (params->planar) v.z = 0; return v; };
+    const V3 s = flat(v3(source));
+    const double c = params->speed_of_sound > 0 ? params->speed_of_sound : feral_speed_of_sound(20);
+    std::vector<double> distance(count), lead(count);
+    double nearest = 1e300;
+    for (int k = 0; k < count; ++k) {
+        distance[k] = length(flat(v3(speakers[k])) - s);
+        nearest = std::min(nearest, distance[k]);
+    }
+    const bool audience = seats && seat_count > 0;
+    if (audience) {
+        std::vector<V3> seat(seat_count);
+        std::vector<double> fromSource(seat_count);
+        for (int a = 0; a < seat_count; ++a) {
+            seat[a] = flat(v3(seats[a]));
+            fromSource[a] = length(seat[a] - s);
+        }
+        for (int k = 0; k < count; ++k) {
+            const V3 p = flat(v3(speakers[k]));
+            double most = -1e300;
+            for (int a = 0; a < seat_count; ++a) most = std::max(most, fromSource[a] - length(seat[a] - p));
+            // The triangle inequality bounds it by the speaker's distance from the source; rounding aside.
+            lead[k] = std::min(most, distance[k]);
+        }
+    } else {
+        lead = distance;
+    }
+    const double least = *std::min_element(lead.begin(), lead.end());
+    const double d0 = params->distance_offset < 0 ? least : params->distance_offset;
+    if (audience) {
+        for (int k = 0; k < count; ++k) delays[k] = std::max(0.0, lead[k] - d0) / c + params->precedence;
+    }
+    if (!sets) return;
+    const double dr = params->reference_distance > 0 ? params->reference_distance : std::max(nearest, 1.0);
+    const V3 ref = flat(v3(reference));
+    const V3 toSource = s - ref;
+    for (int k = 0; k < count; ++k) {
+        const feral_robin_speaker &set = sets[k];
+        const double w = weights ? weights[k] : 1;
+        double db = 0;
+        if (set.distance_db >= 0) {
+            // In place of the group's rolloff.
+            db -= set.distance_db * std::log2(std::max(distance[k], dr) / dr);
+        } else if (params->rolloff > 0 && distance[k] > dr) {
+            db -= 20 * params->rolloff * std::log10(distance[k] / dr);
+        }
+        if (set.angle_db > 0) {
+            const V3 toSpeaker = flat(v3(speakers[k])) - ref;
+            const double ls = length(toSource), lk = length(toSpeaker);
+            if (ls > 1e-9 && lk > 1e-9) {
+                const double cosine = std::clamp(dot(toSource, toSpeaker) / (ls * lk), -1.0, 1.0);
+                db -= set.angle_db * std::acos(cosine) * 180 / M_PI;
+            }
+        }
+        if (set.fixed_level) db = set.level_db;
+        const bool muted = set.mix_minus > 0 && distance[k] < set.mix_minus;
+        gains[k] = muted || db < -150 ? 0.0f : static_cast<float>(w * std::pow(10, db / 20));
+        if (set.fixed_delay) delays[k] = 0;
+        delays[k] += std::max(0.0, set.over_delay);
+    }
+}
+
 void feral_dbap_render(const feral_point *speakers, const double *weights, int count, feral_point source,
                        double blur, double rolloff_db, int planar, float *gains) {
     if (count <= 0) return;

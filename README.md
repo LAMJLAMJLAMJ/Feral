@@ -37,6 +37,7 @@ It then records the state's sequence number; anything older can never be read ag
 Every source feeds each group it sends to, and each group's renderer turns the source's position into a gain (and for Delay groups a delay) per speaker. Positions are in metres: x to stage right, y towards the audience, z up, origin at stage centre on the stage floor.
 
 - **Delay** (the main one for live, TiMax and Soundscape style): every speaker plays the source with the delay and level it would have if the sound came from the source's position, plus a precedence offset, so the first arrival at every seat is from the stage. Delay = (distance - nearest speaker's distance) / c + precedence; level = 6 dB less per doubling of distance beyond the nearest speaker (`rolloff` 1). Delays are read with 4-point Lagrange interpolation.
+- **Robin Plus** (TiMax mode, version 1: a level and delay matrix worked out live from positions, with no image definitions): levels as Delay, but each speaker is delayed only as much as the **audience areas** need. Delay times every speaker as if someone sat right behind it on the line from the source; Robin Plus looks at the real seats (sampled over the areas every half metre round the edges and on a 1 m grid inside) and gives each speaker the least delay that still keeps it from arriving before the source's wavefront at any seat: lead = max over seats of (source-to-seat - speaker-to-seat), delay = (lead - the smallest lead) / c + precedence. High mains, side and rear speakers that nobody sits behind play earlier; delay speakers with seats behind them keep their whole distance, so they now wait slightly longer for the mains. With no audience areas it is Delay exactly.
 - **VBAP** (overheads, domes, rings, lines): direction from the group's reference point; pairs in 2D, convex-hull triangles in 3D, with a virtual speaker closing an open dome underneath whose share is spread to its neighbours. `width` on a source spreads it (MDAP). Distance only changes level.
 - **DBAP** (irregular layouts with no sweet spot): gain falls with distance from each speaker (`rolloffDB` per doubling), with `blur` so one speaker never takes everything.
 - **KNN** (k nearest neighbours: as few speakers as possible): only the K nearest speakers by direction (`neighbours`) play; the nearest at full level and the others fading linearly with their extra angle out to `spread` degrees (plus 5 degrees, so a moving source never jumps from one speaker to the next). On a speaker with spread 0, only that speaker plays.
@@ -137,6 +138,7 @@ A **group**: `{ "name": "Main", "renderer": "delay", "speakers": "1-16" }`, with
 | Renderer | Keys (defaults) |
 | --- | --- |
 | `delay` | `precedenceMS` (10), `rolloff` (1: 6 dB per doubling), `referenceDistance` (the nearest speaker's distance, at least 1 m), `distanceOffset` (the nearest speaker's distance) |
+| `robinplus` | as `delay`; times its speakers from the top-level `audience` areas |
 | `vbap` | `reference` (the speakers' centre in plan, 1.2 m up), `dimensions` (2 when the speakers are all at about one elevation, else 3), `rolloff` (1), `referenceDistance` (the speakers' mean distance) |
 | `dbap` | `blur` (0.5 m), `rolloffDB` (6), `dimensions` (3) |
 | `knn` | `neighbours` (3), `spread` (30 degrees), `dimensions` (3), `rolloff` (1), `referenceDistance` (the speakers' mean distance), `reference` (the listener) |
@@ -145,7 +147,13 @@ A **group**: `{ "name": "Main", "renderer": "delay", "speakers": "1-16" }`, with
 
 `delay` also takes `dimensions` 2, which measures distances in plan only.
 
-A speaker can be in one Delay group only (it can also be in any number of VBAP, DBAP, KNN and SPCAP groups, whose feeds add up).
+A speaker can be in one Delay or Robin Plus group only (it can also be in any number of VBAP, DBAP, KNN and SPCAP groups, whose feeds add up).
+
+**Audience areas** (top-level `audience` in engine.json, or the show's system layer): `[{ "name": "Stalls", "corners": [[-10, 3, 1.2], [10, 3, 1.2], [10, 18, 1.2], [-10, 18, 1.2]] }]`, corners in order round the area, each corner's z its ear height (higher at the back for raked seating). In the app they are edited in a Robin Plus group's inspector and drawn on the plan; from Terminal, `feral-cli audience`.
+
+**Speaker sets** (TiMax speaker types; top-level `speakerSets`, and `"set": "NAME"` on a speaker): settings Robin Plus applies to every speaker in a set, by set rather than by speaker. `distanceDB` (dB per doubling of the source's distance, in place of the group's roll-off), `angleDB` (dB per degree between the source and the speaker, seen from the listener), `mixMinusM` (metres: a source closer than this to one of the set's speakers is not played through it, so a live instrument plays through every other speaker but not the ones right by it, against feedback; 0 is off) and `overDelayMS` (extra delay on the set's speakers, beyond the calculated one, to help the image). A Robin Plus group can also turn off `calculateDelays` (no delays but the over-delays) or `calculateLevels` (every speaker at `fixedLevelDB`, plus its trim in the group).
+
+**Taps window** (Window > Taps, ⌥⌘L): one source's level and delay to every output it plays through, from every group whatever its algorithm (and the LFE), updated live as it moves; ← and → step through the sources. For checking and debugging, like TiMax's per-output level and delay faders but compact. `feral-cli taps` prints the same for every source.
 
 A **source**: `{ "input": 1, "name": "Vox", "position": [0, 2, 1.6], "gainDB": 0, "mute": false, "width": 0, "groups": { "Main": 0, "Overheads": -6 }, "lfeDB": -10 }`. `groups` can also be a list of names (each at 0 dB); left out, the source goes to every group at 0 dB. `width` is in degrees and only affects VBAP groups.
 

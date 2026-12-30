@@ -1044,6 +1044,9 @@ final class Engine {
         case .setMotionTransport(let tempo, _, let triggers):
             return String(format: "set the motion tempo to %.1f BPM, clock %@, %d timecode trigger(s)", tempo.bpm, tempo.sync.label, triggers.count)
         case .updateRooms(let u): return "changed \(u.count) room(s)"
+        case .setAudience(let a): return "set \(a.count) audience area(s)"
+        case .setSpeakerSet(let s): return "set speaker set \(s.label)"
+        case .removeSpeakerSet: return "removed a speaker set"
         }
     }
 
