@@ -324,12 +324,22 @@ public struct MotionTempo: Codable, Equatable {
     public var sync: MotionSync
     /// The Feral input (from 1) LTC comes in on.
     public var ltcInput: Int?
+    /// The frame rate timecode triggers are typed and shown in: 24, 25, 29.97 (drop frame) or 30.
+    public var fps: Double
+    /// Chase: when timecode jumps (a locate, or a jump of a second or more), recall at once the
+    /// snapshot of the last snapshot or cue trigger at or before the new time, so the show is where
+    /// it would have been had it run there. Off: a jump fires nothing.
+    public var chase: Bool
 
-    public init(bpm: Double = 120, beatsPerBar: Int = 4, speed: Double = 1, sync: MotionSync = .none, ltcInput: Int? = nil) {
+    public init(bpm: Double = 120, beatsPerBar: Int = 4, speed: Double = 1, sync: MotionSync = .none, ltcInput: Int? = nil,
+                fps: Double = 25, chase: Bool = false) {
         self.bpm = bpm; self.beatsPerBar = beatsPerBar; self.speed = speed; self.sync = sync; self.ltcInput = ltcInput
+        self.fps = fps; self.chase = chase
     }
 
-    enum CodingKeys: String, CodingKey { case bpm, beatsPerBar, speed, sync, ltcInput }
+    public static let frameRates = [24.0, 25, 29.97, 30]
+
+    enum CodingKeys: String, CodingKey { case bpm, beatsPerBar, speed, sync, ltcInput, fps, chase }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -338,12 +348,15 @@ public struct MotionTempo: Codable, Equatable {
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         sync = try c.decodeIfPresent(MotionSync.self, forKey: .sync) ?? .none
         ltcInput = try c.decodeIfPresent(Int.self, forKey: .ltcInput)
+        fps = try c.decodeIfPresent(Double.self, forKey: .fps) ?? 25
+        chase = try c.decodeIfPresent(Bool.self, forKey: .chase) ?? false
     }
 
     public func check() throws {
         guard bpm.isFinite, (20...400).contains(bpm) else { throw ConfigError("motion: bpm must be from 20 to 400") }
         guard (1...32).contains(beatsPerBar) else { throw ConfigError("motion: beatsPerBar must be from 1 to 32") }
         guard speed.isFinite, (0...100).contains(speed) else { throw ConfigError("motion: speed must be from 0 to 100") }
+        guard Self.frameRates.contains(where: { abs($0 - fps) < 0.001 }) else { throw ConfigError("motion: fps must be 24, 25, 29.97 or 30") }
         if let i = ltcInput, !(1...256).contains(i) { throw ConfigError("motion: ltcInput must be from 1 to 256") }
         if sync == .ltc, ltcInput == nil { throw ConfigError("motion: LTC needs ltcInput, the Feral input it comes in on") }
     }

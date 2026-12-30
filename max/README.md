@@ -9,11 +9,12 @@
 
 1. **Test sources**: pink noise, sine, clicks or a sound file, with level and meter, into Feral's
    inputs 1 and 2 (`dac~ 1 2`).
-2. **Plan**: the speakers and sources as in the app. Drag a source (or click to put the picked one
+2. **Plan**: the speakers and sources as in the app. The speakers come from Feral itself and
+   update when you add, move or remove speakers or apply a layout preset. Drag a source (or click to put the picked one
    there) and it sends `/feral/source/{n}/xyz`; height, an orbit (radius, seconds a turn) and
    resend. It subscribes to the engine (port 9300), so sources that cues or the app move, move here
-   too, and the status line shows the current cue. GO, stop, ping. Drop a `.feralshow` on the box
-   to draw another layout's speakers.
+   too, and the status line shows the current cue. GO, stop, ping. Without the engine running, drop a
+   `.feralshow` on the box to draw its speakers.
 3. **Sources**: gain, mute, room 1 / 2 / off, reverb send, early reflections, release.
 4. **Outputs**: meters for the 26 outputs and Binaural L and R, and headphones that hear the
    binaural monitor or any one output.

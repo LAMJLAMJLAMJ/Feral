@@ -83,6 +83,8 @@ public struct Source: Codable, Equatable, Identifiable {
     /// The channel EQ and compressor, before anything else (off when none).
     public var eq: SourceEQ?
     public var compressor: Compressor?
+    /// The gate or expander, after trim and before the EQ (off when none).
+    public var gate: SourceGate?
     /// At the very start: trim (±24 dB), polarity, and a delay (0 to 1000 ms) to line the source up
     /// with its acoustic sound.
     public var trimDB: Double
@@ -105,7 +107,7 @@ public struct Source: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, input, position, gainDB, mute, width, colour, sends, lfeDB, eq, compressor, trimDB, invert, delayMS,
-             distance, reverb
+             distance, reverb, gate
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,6 +130,7 @@ public struct Source: Codable, Equatable, Identifiable {
         delayMS = try c.decodeIfPresent(Double.self, forKey: .delayMS) ?? 0
         distance = try c.decodeIfPresent(SourceDistance.self, forKey: .distance)
         reverb = try c.decodeIfPresent(SourceReverb.self, forKey: .reverb)
+        gate = try c.decodeIfPresent(SourceGate.self, forKey: .gate)
     }
 
     /// "12 Vox" or "12".
@@ -316,11 +319,13 @@ public struct SourceValues: Codable, Equatable {
     public var distance: SourceDistance?
     /// The room, its send and early reflections (SourceReverb.off for none).
     public var reverb: SourceReverb?
+    public var gate: SourceGate?
 
     public init(position: Position? = nil, gainDB: Double? = nil, mute: Bool? = nil, width: Double? = nil,
                 sends: [GroupSend]? = nil, lfeDB: Double? = nil, lfeOff: Bool? = nil,
                 eq: SourceEQ? = nil, compressor: Compressor? = nil, trimDB: Double? = nil, invert: Bool? = nil,
-                delayMS: Double? = nil, distance: SourceDistance? = nil, reverb: SourceReverb? = nil) {
+                delayMS: Double? = nil, distance: SourceDistance? = nil, reverb: SourceReverb? = nil, gate: SourceGate? = nil) {
+        self.gate = gate
         self.distance = distance
         self.reverb = reverb
         self.position = position; self.gainDB = gainDB; self.mute = mute; self.width = width
@@ -343,6 +348,7 @@ public struct SourceValues: Codable, Equatable {
         if let d = newer.delayMS { v.delayMS = d }
         if let d = newer.distance { v.distance = d }
         if let r = newer.reverb { v.reverb = r }
+        if let g = newer.gate { v.gate = g }
         if newer.lfeOff == true { v.lfeOff = true; v.lfeDB = nil } else if let l = newer.lfeDB { v.lfeDB = l; v.lfeOff = nil }
         return v
     }
@@ -365,7 +371,7 @@ public enum SnapshotField: String, Codable, CaseIterable, Equatable {
     case position, gain, mute, width, sends, lfe
     /// Trim, polarity and input delay.
     case input
-    case eq, compressor
+    case gate, eq, compressor
     /// Level and air absorption with distance.
     case distance
     /// The room, the send to it and the early reflections.
@@ -383,6 +389,7 @@ public enum SnapshotField: String, Codable, CaseIterable, Equatable {
         if v.sends != nil { f.insert(.sends) }
         if v.lfeDB != nil || v.lfeOff != nil { f.insert(.lfe) }
         if v.trimDB != nil || v.invert != nil || v.delayMS != nil { f.insert(.input) }
+        if v.gate != nil { f.insert(.gate) }
         if v.eq != nil { f.insert(.eq) }
         if v.compressor != nil { f.insert(.compressor) }
         if v.distance != nil { f.insert(.distance) }
@@ -400,6 +407,7 @@ public enum SnapshotField: String, Codable, CaseIterable, Equatable {
         case .sends: v.sends = on ? all.sends : nil
         case .lfe: v.lfeDB = on ? all.lfeDB : nil; v.lfeOff = on ? all.lfeOff : nil
         case .input: v.trimDB = on ? all.trimDB : nil; v.invert = on ? all.invert : nil; v.delayMS = on ? all.delayMS : nil
+        case .gate: v.gate = on ? all.gate : nil
         case .eq: v.eq = on ? all.eq : nil
         case .compressor: v.compressor = on ? all.compressor : nil
         case .distance: v.distance = on ? all.distance : nil
@@ -457,11 +465,13 @@ public struct SnapshotCapture: Codable, Equatable {
     public var fields: [SnapshotField]?
     public var fadeSeconds: Double
     public var curve: FadeCurve
+    /// The rooms it stores when the fields include rooms; none: every room.
+    public var rooms: [UUID]?
 
     public init(id: UUID = UUID(), number: Int, name: String, sources: [UUID]? = nil, fields: [SnapshotField]? = nil,
-                fadeSeconds: Double = 0, curve: FadeCurve = .linear) {
+                fadeSeconds: Double = 0, curve: FadeCurve = .linear, rooms: [UUID]? = nil) {
         self.id = id; self.number = number; self.name = name; self.sources = sources; self.fields = fields
-        self.fadeSeconds = fadeSeconds; self.curve = curve
+        self.fadeSeconds = fadeSeconds; self.curve = curve; self.rooms = rooms
     }
 }
 

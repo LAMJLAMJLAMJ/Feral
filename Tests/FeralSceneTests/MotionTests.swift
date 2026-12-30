@@ -274,6 +274,37 @@ final class MotionTests: XCTestCase {
         XCTAssertEqual(MotionPlayer.triggers(m, from: 11, to: 9).count, 0)
     }
 
+    func testChaseFindsTheSnapshotThatShouldBeUp() throws {
+        var (state, _) = try show()
+        let one = Snapshot(number: 1, name: "One"), two = Snapshot(number: 2, name: "Two")
+        _ = try state.apply(.setSnapshot(snapshot: one))
+        _ = try state.apply(.setSnapshot(snapshot: two))
+        let cue = Cue(number: "5", snapshot: two.id)
+        _ = try state.apply(.setCue(cue: cue))
+        let triggers = [TimecodeTrigger(seconds: 10, action: .recall(snapshot: one.id.uuidString, fadeSeconds: nil)),
+                        TimecodeTrigger(seconds: 20, action: .go(cue: cue.id.uuidString)),
+                        TimecodeTrigger(seconds: 25, action: .motion(action: MotionAction(.stop))),
+                        TimecodeTrigger(seconds: 30, enabled: false, action: .recall(snapshot: "1", fadeSeconds: nil))]
+        _ = try state.apply(.setMotionTransport(tempo: MotionTempo(chase: true), scenes: [], timecodeTriggers: triggers))
+        XCTAssertNil(MotionPlayer.chase(state, at: 5))
+        XCTAssertEqual(MotionPlayer.chase(state, at: 12)?.snapshot.id, one.id)
+        XCTAssertEqual(MotionPlayer.chase(state, at: 40)?.snapshot.id, two.id, "a cue's snapshot; motion and disabled triggers are passed over")
+        XCTAssertEqual(state.timecodeTriggers(recalling: one).map(\.seconds), [10, 30], "by id or number, enabled or not")
+        XCTAssertEqual(state.timecodeTriggers(going: cue).map(\.seconds), [20])
+        XCTAssertEqual(state.describe(triggers[1].action), "GO cue 5")
+        XCTAssertEqual(state.describe(triggers[0].action), "recall snapshot 1 One")
+    }
+
+    func testDropFrameLabelsRoundTrip() {
+        XCTAssertEqual(Timecode.label(1800 / (30000.0 / 1001), fps: 29.97), "00:01:00;02")
+        XCTAssertEqual(Timecode.label(17982 / (30000.0 / 1001), fps: 29.97), "00:10:00;00")
+        for text in ["00:00:59;29", "00:01:00;02", "01:23:45;10", "00:10:00;00"] {
+            let s = Timecode.seconds(text, fps: 29.97)!
+            XCTAssertEqual(Timecode.label(s, fps: 29.97), text)
+        }
+        XCTAssertEqual(Timecode.label(3600.48, fps: 25), "01:00:00:12")
+    }
+
     // MARK: Timecode
 
     func testTimecodeTextAndSeconds() {

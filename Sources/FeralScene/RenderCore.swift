@@ -113,6 +113,14 @@ public final class RenderCore {
         return out
     }
 
+    /// Each input gate's deepest gain reduction in dB since the last read (0 or more). One reader at a time.
+    public func readGateReduction(inputs: Int) -> [Float] {
+        let i = max(0, min(inputs, Routing.maxChannels))
+        var out = [Float](repeating: 0, count: i)
+        out.withUnsafeMutableBufferPointer { feral_core_read_gate_reduction(pointer, $0.baseAddress, Int32(i)) }
+        return out
+    }
+
     /// The same per multiband band: for each input, low, mid and high.
     public func readBandReduction(inputs: Int) -> [[Float]] {
         let i = max(0, min(inputs, Routing.maxChannels)), n = Int(FERAL_COMP_BANDS)

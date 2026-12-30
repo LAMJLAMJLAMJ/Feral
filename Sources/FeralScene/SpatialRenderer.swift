@@ -279,7 +279,7 @@ public final class SpatialRenderer {
             let link = source.link.flatMap { $0 >= 1 && $0 <= inputs ? $0 - 1 : nil }
             let params = InputParams(eq: source.eq, compressor: source.compressor, link: link, sampleRate: sampleRate,
                                      trimDB: source.trimDB ?? 0, invert: source.invert ?? false, delayMS: source.delayMS ?? 0,
-                                     airDB: source.airDB ?? 0)
+                                     airDB: source.airDB ?? 0, gate: source.gate)
             if !params.isPlain { state.setInput(source.input - 1, params) }
         }
         addReverb(to: state)

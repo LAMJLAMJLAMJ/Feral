@@ -254,7 +254,7 @@ comment("send all positions again", cx + 62, 206, 110)
 
 drop = add({"maxclass": "dropfile", "numinlets": 1, "numoutlets": 2, "outlettype": ["", ""],
             "patching_rect": [cx, 240, 168, 40]}, True)
-comment("Drop a .feralshow on the box above to draw its speakers (stage-test until then)", cx, 284, 170, 10, lines_=3)
+comment("Speakers come from Feral when the patch subscribes. Without the engine, drop a .feralshow on the box above.", cx, 284, 170, 10, lines_=3)
 drop_m = obj("prepend readshow", 820, 725)
 wire(drop, 0, drop_m)
 wire(drop_m, 0, PLAN)
@@ -270,7 +270,7 @@ wire(sub_d, 0, sub)
 status = msg("", 440, 416, 540, shown=True)
 wire(PLAN, 1, status)
 comment("The line above shows the current cue. Subscribe (done when the patch opens; again after an engine "
-        "restart) makes the engine send source moves and the cue to port 9300. Ping answers and errors show in "
+        "restart) makes the engine send its speakers, source moves and the cue to port 9300. Ping answers and errors show in "
         "Feral's Window > Control monitor.", 440, 446, 540, 10, lines_=3)
 
 # MARK: 3. Sources
@@ -313,16 +313,12 @@ comment("Early reflections tick: on at 0 dB, off when unticked.", 1010, 380, 410
 # MARK: 4. Outputs and headphones
 
 panel(10, 540, 1420, 290, [0.21, 0.21, 0.24])
-heading("4. Feral's 26 outputs (BlackHole 33-58) and the binaural monitor (59-60)", 20, 546, 700)
+heading("4. Feral's outputs 1-26 (BlackHole 33-58) and the binaural monitor (59-60)", 20, 546, 700)
 ADC = obj("adc~ " + " ".join(str(c) for c in range(33, 61)), 20, 1000, 1150)
-NAMES = ["Main 1", "Main 2", "Main 3", "Main 4", "Main 5", "Main 6", "Main 7", "Main 8",
-         "Fill 1", "Fill 2", "Fill 3", "Fill 4", "Delay 1", "Delay 2", "Delay 3", "Delay 4",
-         "OH 1", "OH 2", "OH 3", "OH 4", "OH 5", "OH 6", "OH 7", "OH 8", "Sub L", "Sub R"]
 for i in range(26):
     x = 20 + i * 40
     wire(ADC, i, meter(x + 12, 580, 16, 160))
     comment(str(i + 1), x + 10, 744, 26, 11)
-    comment(NAMES[i], x, 762, 40, 9)
 for j, side in enumerate(["L", "R"]):
     wire(ADC, 26 + j, meter(1080 + j * 26, 580, 16, 160))
     comment(side, 1083 + j * 26, 744, 20, 11)
@@ -331,7 +327,7 @@ comment("Binaural", 1072, 762, 60, 9)
 hx = 1160
 gy = 1040    # the headphone wiring in the patching view
 comment("Headphones hear", hx, 580, 150, 12, True)
-listen = umenu(["Binaural (59-60)"] + ["Output %d  %s" % (i + 1, NAMES[i]) for i in range(26)], hx, 602, 170)
+listen = umenu(["Binaural (59-60)"] + ["Output %d" % (i + 1) for i in range(26)], hx, 602, 170)
 initial(listen, "0", 20, gy, send=True)
 plus = obj("+ 1", 20, gy + 25)
 wire(listen, 0, plus)

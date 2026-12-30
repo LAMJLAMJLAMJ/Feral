@@ -156,6 +156,7 @@ struct OutputGroupInspector: View {
     @Binding var selection: Selection?
     @State private var name = ""
     @State private var deleting = false
+    @State private var deletingWithSpeakers = false
 
     var body: some View {
         Form {
@@ -195,6 +196,10 @@ struct OutputGroupInspector: View {
             }
             Section {
                 Button("Delete group", role: .destructive) { deleting = true }
+                Button("Delete group and its \(group.speakers.count) speaker\(group.speakers.count == 1 ? "" : "s")", role: .destructive) {
+                    deletingWithSpeakers = true
+                }
+                .disabled(group.speakers.isEmpty)
             }
         }
         .formStyle(.grouped)
@@ -208,6 +213,17 @@ struct OutputGroupInspector: View {
             }
         } message: {
             Text("Every source's send to it goes too, also in snapshots.")
+        }
+        .confirmationDialog("Delete \(group.name) and its \(group.speakers.count) speaker\(group.speakers.count == 1 ? "" : "s")?",
+                            isPresented: $deletingWithSpeakers, titleVisibility: .visible) {
+            Button("Delete group and speakers", role: .destructive) {
+                let speakers = group.speakers
+                model.apply(.removeGroup(id: group.id))
+                model.deleteSpeakers(speakers)
+                selection = nil
+            }
+        } message: {
+            Text("Every source's send to the group goes too, also in snapshots. The speakers stop playing at once and leave any other group they are in; their system layer (delay, EQ, trim) goes with them.")
         }
     }
 

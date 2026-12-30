@@ -242,12 +242,15 @@ struct SidebarView: View {
     let meters: MeterStore
     @Binding var selection: Selection?
     @AppStorage("sidebarTab") private var tab = Tab.cues
+    /// Snapshot safe mode: Update is greyed out everywhere, so no snapshot is overwritten by mistake.
+    @AppStorage("snapshotsSafe") private var snapshotsSafe = false
     /// A source waiting for the person to confirm deleting it.
     @State private var deleting: Source?
     /// Several sources waiting for the person to confirm deleting them.
     @State private var deletingMany: [Source] = []
     @State private var deletingSpeakers: [Speaker] = []
     @State private var deletingGroup: SpeakerGroup?
+    @State private var deletingGroupAndSpeakers: SpeakerGroup?
     /// Speakers > Layout is open.
     @State private var addingLayout = false
     /// The rows selected when there are more than one (⌘-click or ⇧-click); otherwise `selection` is it.
@@ -282,12 +285,12 @@ struct SidebarView: View {
                         }
                     case .snapshots:
                         ForEach(state.show.snapshots.sorted { $0.number < $1.number }) { snap in
-                            SnapshotRow(snapshot: snap) { model.recall(snap) }
+                            SnapshotRow(snapshot: snap, safe: snapshotsSafe, recall: { model.recall(snap) }, update: { model.restore(snap) })
                                 .tag(Selection.snapshot(snap.id))
                                 .contextMenu {
                                     Button("Recall over \(snap.fadeSeconds.short) s") { model.recall(snap) }
                                     Button("Recall now") { model.recall(snap, fadeSeconds: 0) }
-                                    Button("Update from the sources as they are") { model.restore(snap) }
+                                    Button("Update from the sources as they are") { model.restore(snap) }.disabled(snapshotsSafe)
                                     Button("Add a cue for it") { if let id = model.addCue(for: snap) { selection = .cue(id) } }
                                     Divider()
                                     Button("Delete", role: .destructive) { model.apply(.removeSnapshot(id: snap.id)) }
@@ -345,6 +348,10 @@ struct SidebarView: View {
                                         }
                                         Divider()
                                         Button("Delete group…", role: .destructive) { deletingGroup = g }
+                                        Button("Delete group and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")…", role: .destructive) {
+                                            deletingGroupAndSpeakers = g
+                                        }
+                                        .disabled(g.speakers.isEmpty)
                                     }
                                 }
                         }
@@ -437,6 +444,40 @@ struct SidebarView: View {
         } message: {
             Text("Every source's send to it goes too, also in snapshots. Its speakers stay.")
         }
+        .confirmationDialog(groupAndSpeakersTitle,
+                            isPresented: Binding(get: { deletingGroupAndSpeakers != nil }, set: { if !$0 { deletingGroupAndSpeakers = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete group and speakers", role: .destructive) {
+                if let g = deletingGroupAndSpeakers {
+                    model.apply(.removeGroup(id: g.id))
+                    model.deleteSpeakers(g.speakers)
+                    multiple = []
+                    if selection == .speakerGroup(g.id) { selection = nil }
+                    if case .speaker(let id) = selection, g.speakers.contains(id) { selection = nil }
+                }
+                deletingGroupAndSpeakers = nil
+            }
+            Button("Cancel", role: .cancel) { deletingGroupAndSpeakers = nil }
+        } message: {
+            Text(groupAndSpeakersMessage)
+        }
+    }
+
+    private var groupAndSpeakersTitle: String {
+        guard let g = deletingGroupAndSpeakers else { return "Delete the group and its speakers?" }
+        return "Delete \(g.name) and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")?"
+    }
+
+    /// Says which of the group's speakers also play in other groups (they leave those too).
+    private var groupAndSpeakersMessage: String {
+        var text = "Every source's send to the group goes too, also in snapshots. The speakers stop playing at once, and their system layer (delay, EQ, trim) goes with them."
+        if let g = deletingGroupAndSpeakers, let state = model.state {
+            let others = state.show.groups.filter { $0.id != g.id && !Set($0.speakers).isDisjoint(with: g.speakers) }.map(\.name)
+            let lfe = !Set(state.system.lfeSpeakers).isDisjoint(with: g.speakers)
+            let also = others + (lfe ? ["the LFE group"] : [])
+            if !also.isEmpty { text += " Some of them are also in \(also.joined(separator: ", ")) and leave it too." }
+        }
+        return text
     }
 
     /// The list's selection: one row is `selection` (what the inspector shows); with more, `multiple`.
@@ -521,6 +562,14 @@ struct SidebarView: View {
             case .snapshots:
                 Text("Snapshot")
                 Spacer()
+                Toggle(isOn: $snapshotsSafe) {
+                    Label("Safe", systemImage: snapshotsSafe ? "lock.fill" : "lock.open")
+                }
+                .toggleStyle(.button)
+                .buttonStyle(.borderless)
+                .foregroundStyle(snapshotsSafe ? Color.orange : Color.secondary)
+                .help(snapshotsSafe ? "Safe: snapshots can't be updated (overwritten). Click to allow Update."
+                                    : "Click to make snapshots safe, so Update can't overwrite them")
                 Button { if let id = model.storeSnapshot() { selection = .snapshot(id) } } label: {
                     Label("Store", systemImage: "plus")
                 }
@@ -727,7 +776,10 @@ struct CueRow: View {
 
 struct SnapshotRow: View {
     let snapshot: Snapshot
+    /// Safe mode: Update is greyed out, so the snapshot can't be overwritten.
+    let safe: Bool
     let recall: () -> Void
+    let update: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -738,6 +790,9 @@ struct SnapshotRow: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            Button("Update", action: update).buttonStyle(.borderless).font(.caption)
+                .disabled(safe)
+                .help(safe ? "Safe mode is on: turn it off (lock at the top of the list) to update" : "Store the sources again, keeping this snapshot's scope")
             Button("Recall", action: recall).buttonStyle(.borderless).font(.caption)
         }
         .padding(.vertical, 2)

@@ -247,10 +247,13 @@ public struct MeterFrame: Codable, Equatable {
     public var inputReduction: [Float]?
     /// The same per multiband band (low, mid, high) per input.
     public var inputBandReduction: [[Float]]?
+    /// Each input gate's deepest gain reduction since the last frame, in dB; none from older engines.
+    public var gateReduction: [Float]?
 
     public init(inputPeak: [Float], inputRMS: [Float], outputPeak: [Float], outputRMS: [Float],
                 firstInputChannel: Int = 1, firstOutputChannel: Int = 1, load: Float = 0, inputReduction: [Float]? = nil,
-                inputBandReduction: [[Float]]? = nil) {
+                inputBandReduction: [[Float]]? = nil, gateReduction: [Float]? = nil) {
+        self.gateReduction = gateReduction
         self.inputPeak = inputPeak; self.inputRMS = inputRMS; self.outputPeak = outputPeak; self.outputRMS = outputRMS
         self.firstInputChannel = firstInputChannel; self.firstOutputChannel = firstOutputChannel; self.load = load
         self.inputReduction = inputReduction
