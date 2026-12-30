@@ -28,6 +28,7 @@ public final class OfflineRenderer {
             spatial = nil
         }
         core.setTestSignal(config.testSignal, levelDB: config.testSignalDB, sineHz: config.testSignalHz)
+        if let v = config.virtualVenue { core.setVenue(v.venue(for: config)) }
         inputs = (0..<config.inputs).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: config.bufferFrames) }
         outputs = (0..<config.outputs).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: config.bufferFrames) }
         for p in inputs { p.initialize(repeating: 0, count: frames) }

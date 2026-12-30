@@ -61,6 +61,20 @@ A show has up to four **rooms** (sidebar > Rooms; start from a preset: studio, c
 - **How it sounds** (the room inspector's first section, and OSC): size, reverberance, heaviness, liveness, presence and envelopment, each 0 to 100. Each is a view of the room's own settings and moves them: size the dimensions (30 m³ to 300 000 m³, proportions kept), reverberance the mid decay (0.2 to 12 s), heaviness the low decay (0.5× to 2.5×), liveness the high decay (0.15× to 1.2×) and the walls, presence the reflections' level (-24 to +6 dB), envelopment the tail's level (-30 to +6 dB).
 - **Solo** hears the soloed sources with their reverb: their own reflections, and each room run a second time on the soloed sources' sends alone, so the solo's tail holds nothing of the other sources (it starts empty when the solo starts). PFL stays dry: it is the input before the fader and before any spatial processing.
 
+### Active acoustics: room mics (first stage)
+
+A source can be a **room mic** (its inspector, Input section, **Room mic (active acoustics)**): a microphone hanging in the room, as in an Ambiance, Constellation or AFC system. A room mic is never played on the speakers. It only feeds its room's tail at its reverb send, with no early reflections and no distance modelling (its EQ, trim, delay and compressor still apply). Its position is where the mic hangs. Its send is held at or below engine.json's `roomMicMaxSendDB` (0 dB by default), so the send fader can't push the loop further. That cap doesn't know the loop's real gain, because the mic's trim and gain still count. Measuring the loop and tuning it are the next stages.
+
+The speakers' sound reaches the mics again, so the loop (mics, room, speakers, room, mics) regenerates: more mic gain gives a longer, louder decay, until it feeds back.
+
+**The virtual venue** (engine.json `"virtualVenue": {}`) simulates the room around the mics, so this can be heard without a hall. Each room mic's input is replaced by what a mic at its position would pick up:
+
+- every speaker, by its distance (1/distance, and its travel time), a buffer late, like an interface's round trip;
+- every other source's input, from where that source stands, as a performer would be heard unamplified;
+- the bare venue's own reverb (`decayS`, 1.2 s by default, at `reverbDB`, -18 dB re 1 m by default), decorrelated from mic to mic.
+
+`micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, about +6 dB rings for many seconds and about +8 dB feeds back. A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
+
 In the app, output groups are at the top of the **Speakers** list: the Group button (or right-click on speakers) makes one from the selected speakers, and its inspector sets the name, level, algorithm and the algorithm's settings, and ticks its speakers with a trim each. A group with no speakers yet (or VBAP with fewer than two) plays nothing until it has them, so a group can be built up a speaker at a time. A speaker's inspector ticks the groups it is in.
 
 ## Getting started on your Mac
@@ -269,6 +283,8 @@ In Max, set Audio Status to BlackHole 64ch at 48 kHz. Meter (or listen to) `adc~
 For the headphone monitor, open Audio > Patch, Outputs, patch the last two rows (Binaural L and R) to card outputs 59 and 60 and Apply, then listen to `adc~` 59 and 60 in Max.
 
 `max/FeralTest.maxpat` does all of this in one patch: test sources, a plan to drag sources over OSC, source and room controls, meters for every output and the headphones. See `max/README.md` for its setup.
+
+**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +4 dB: clearly longer than the Hall alone, and stable. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
 
 `feral-engine devices` gives the exact name and channel count. With BlackHole 16ch, the 26-output example does not fit: use `"outputs": 14`, `"firstOutputChannel": 3` and a smaller show. With 128ch you can go up to 64 in and 64 out. BlackHole runs on its own clock, which is fine for testing but is not what a show would use.
 

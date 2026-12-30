@@ -308,6 +308,8 @@ struct SourceInspector: View {
                 StereoSection(model: model, state: state, group: pair.group, current: source.id, selection: $selection)
             }
             Section("Input") {
+                Toggle("Room mic (active acoustics)", isOn: Binding(get: { source.roomMic }, set: { model.setRoomMic($0, of: source) }))
+                    .help("A microphone in the room: it plays only into its room's tail (capped by engine.json's roomMicMaxSendDB), never on the speakers. Its position is where the mic hangs; engine.json's virtualVenue simulates what it hears.")
                 LabeledContent("Trim") {
                     LevelSlider(value: source.trimDB, range: -24...24, step: 0.5, unit: "dB") {
                         model.update(source.id, SourceValues(trimDB: $0))

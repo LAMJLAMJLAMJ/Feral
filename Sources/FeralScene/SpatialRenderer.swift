@@ -292,8 +292,10 @@ public final class SpatialRenderer {
         let c = feral_speed_of_sound(config.airTemperatureC)
         // A room's tail is shared, so it waits until the latest direct sound among the sources sending
         // to it has reached the listener, less the time its own first speaker takes to get there.
+        // Room mics have no direct sound of their own here (the acoustic sound reached the room first).
         var latestDirect = [Double](repeating: 0, count: rooms.count)
-        for rv in reverbs.compactMap({ $0 }) where rv.send != 0 && latestDirect.indices.contains(rv.room) {
+        for (i, rv) in reverbs.enumerated() where sources[i].roomMic != true {
+            guard let rv, rv.send != 0, latestDirect.indices.contains(rv.room) else { continue }
             let r = rooms[rv.room]
             let first = r.outputs.map { lag(output: $0, listener: r.config.listener) }.min() ?? 0
             latestDirect[rv.room] = max(latestDirect[rv.room], rv.direct - first)
@@ -343,6 +345,11 @@ public final class SpatialRenderer {
         // (a Delay group's feeds are late by its precedence and the source's distance behind them, and
         // a speaker near the listener is heard before a far one). Every speaker feed counts.
         let r = room.config
+        if source.roomMic == true {
+            // Held at the cap, so the loop through the room and back into the mics can't be pushed past it.
+            return SourceReverbTaps(room: rv.room, send: Float(pow(10, min(rv.sendDB, config.roomMicMaxSendDB) / 20)), direct: 0,
+                                    reflections: [])
+        }
         let arrival = taps[index].map { $0.delay + lag(output: $0.output, listener: r.listener) }.min() ?? 0
         var result = SourceReverbTaps(room: rv.room, send: Float(pow(10, rv.sendDB / 20)), direct: arrival, reflections: [])
         guard let earlyDB = rv.earlyDB else { return result }
@@ -371,7 +378,7 @@ public final class SpatialRenderer {
 
     private func computeTaps(source index: Int) -> [Tap] {
         let source = sources[index]
-        if source.mute { return [] }
+        if source.mute || source.roomMic == true { return [] }
         let p = source.position.c
         let sourceGain = pow(10, source.gainDB / 20)
         var result: [Tap] = []

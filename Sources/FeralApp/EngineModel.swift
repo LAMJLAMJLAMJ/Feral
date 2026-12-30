@@ -167,6 +167,18 @@ final class EngineModel: ObservableObject {
         return source.id
     }
 
+    /// Makes a source a room mic (active acoustics: it only feeds its room's tail) or a normal source
+    /// again. A new room mic with no room is sent to the first room at -20 dB, with no reflections.
+    func setRoomMic(_ on: Bool, of source: Source) {
+        guard let state, on != source.roomMic else { return }
+        var s = source
+        s.roomMic = on
+        if on, s.reverb?.room == nil, let room = state.show.rooms.first {
+            s.reverb = SourceReverb(room: room.id, sendDB: -20, early: false)
+        }
+        apply(.setSource(source: s))
+    }
+
     /// Moves a source to another Feral input, if no other source uses it.
     func setInput(_ input: Int, of source: Source) {
         guard let state, input != source.input else { return }

@@ -1,0 +1,20 @@
+{
+  "device": "BlackHole 64ch",
+  "sampleRate": 48000,
+  "bufferFrames": 128,
+  "inputs": 8,
+  "outputs": 26,
+  "firstInputChannel": 1,
+  "firstOutputChannel": 33,
+  "testSignal": "off",
+  "testSignalDB": -20,
+  "show": "Shows/virtual-venue.feralshow",
+  "virtualVenue": {
+    "on": true,
+    "decayS": 1.2,
+    "reverbDB": -18,
+    "performers": true,
+    "micGainDB": 4
+  },
+  "roomMicMaxSendDB": 0
+}

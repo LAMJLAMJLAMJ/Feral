@@ -666,6 +666,7 @@ public struct ShowState: Equatable {
 
     /// A source as the renderer takes it, with its sends by group name.
     public func sourceConfig(_ s: Source) -> SourceConfig {
+        if s.roomMic { return roomMicConfig(s) }
         var sends: [String: Double] = [:]
         for send in s.sends { if let g = group(send.group), isPlayable(g) { sends[g.name] = send.gainDB } }
         // The LFE send, with the LFE group's level: straight to every sub (equal), or through a
@@ -692,6 +693,23 @@ public struct ShowState: Equatable {
             let distanceDB = s.distance?.levelDB(at: d) ?? 0
             c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB + distanceDB / 2,
                                           earlyDB: r.early ? base + r.earlyDB + distanceDB : nil)
+        }
+        return c
+    }
+
+    /// A room mic as the renderer takes it: no speaker sends, no LFE, no distance modelling and no
+    /// early reflections; only its send into its room's tail (with its source groups' gains), which the
+    /// renderer caps at roomMicMaxSendDB. Its EQ, trim, delay and compressor still apply.
+    private func roomMicConfig(_ s: Source) -> SourceConfig {
+        let groups = sourceGroups(of: s.id)
+        let base = groups.reduce(s.gainDB) { $0 + $1.gainDB }
+        var c = SourceConfig(input: s.input, name: s.name, position: s.position, gainDB: base, mute: s.mute || groups.contains { $0.mute },
+                             width: 0, groups: [:], lfeDB: nil, eq: s.eq, compressor: s.compressor, trimDB: s.trimDB,
+                             invert: s.invert, delayMS: s.delayMS, link: stereoPartner(of: s.id).flatMap { source($0)?.input })
+        c.roomMic = true
+        c.gate = s.gate
+        if let r = s.reverb, let id = r.room, let k = show.rooms.firstIndex(where: { $0.id == id }) {
+            c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB, earlyDB: nil)
         }
         return c
     }
@@ -808,7 +826,7 @@ public struct ShowState: Equatable {
                 groups.filter { named[$0.name] != nil }.map { GroupSend(group: $0.id, gainDB: named[$0.name]!) }
             } ?? groups.map { GroupSend(group: $0.id) }
             return Source(number: i + 1, name: s.name, input: s.input, position: s.position, gainDB: s.gainDB, mute: s.mute,
-                          width: s.width, sends: sends, lfeDB: s.lfeDB)
+                          width: s.width, sends: s.roomMic == true ? [] : sends, lfeDB: s.lfeDB, roomMic: s.roomMic ?? false)
         }
         let state = ShowState(show: Show(name: name, sources: sources, groups: groups),
                               system: SystemLayer(speakers: speakers, lfeSpeakers: lfeIDs))
