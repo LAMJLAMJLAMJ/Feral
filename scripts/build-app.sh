@@ -11,7 +11,7 @@ APP="build/Feral.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Feral"
-# The icon (assets/AppIcon.svg drawn at every size in assets/AppIcon.iconset).
+# The icon (L's drawing, assets/AppIcon-source.jpg, on a white tile at every size in assets/AppIcon.iconset).
 iconutil -c icns assets/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
