@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d2340"/><stop offset="1" stop-color="#0b0e1c"/></linearGradient>
+<radialGradient id="h" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ff8a3d" stop-opacity="0.35"/><stop offset="1" stop-color="#ff8a3d" stop-opacity="0"/></radialGradient></defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+<circle cx="512" cy="512" r="300" fill="url(#h)"/>
+<path d="M399.2,471.0 A120,120 0 1 1 603.9,589.1" fill="none" stroke="#ff8a3d" stroke-width="30" stroke-linecap="round" opacity="0.95"/><path d="M333.5,447.0 A190,190 0 1 1 657.5,634.1" fill="none" stroke="#ff8a3d" stroke-width="24" stroke-linecap="round" opacity="0.7"/><path d="M267.7,423.1 A260,260 0 1 1 711.2,679.1" fill="none" stroke="#ff8a3d" stroke-width="18" stroke-linecap="round" opacity="0.45"/>
+<circle cx="842.0" cy="512.0" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="797.8" cy="677.0" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="677.0" cy="797.8" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="512.0" cy="842.0" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="347.0" cy="797.8" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="226.2" cy="677.0" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="182.0" cy="512.0" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="226.2" cy="347.0" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="347.0" cy="226.2" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="512.0" cy="182.0" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="677.0" cy="226.2" r="26" fill="#e8f0ff" opacity="0.9"/><circle cx="797.8" cy="347.0" r="26" fill="#e8f0ff" opacity="0.9"/>
+<circle cx="512" cy="512" r="58" fill="#ffffff"/>
+</svg>
