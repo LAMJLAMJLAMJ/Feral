@@ -559,10 +559,12 @@ struct SidebarView: View {
                 Text("Name")
                 Spacer()
                 Text("Fade")
+                Divider().frame(height: 14)
                 Button { if let id = model.addCue(for: selectedSnapshot(state) ?? state.show.snapshots.last) { selection = .cue(id) } } label: {
                     Image(systemName: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Add a cue at the end for the selected (or last) snapshot")
             case .snapshots:
                 Text("Snapshot")
@@ -571,23 +573,27 @@ struct SidebarView: View {
                     Label("Safe", systemImage: snapshotsSafe ? "lock.fill" : "lock.open")
                 }
                 .toggleStyle(.button)
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .foregroundStyle(snapshotsSafe ? Color.orange : Color.secondary)
                 .help(snapshotsSafe ? "Safe: snapshots can't be updated (overwritten). Click to allow Update."
                                     : "Click to make snapshots safe, so Update can't overwrite them")
                 Button { if let id = model.storeSnapshot() { selection = .snapshot(id) } } label: {
                     Label("Store", systemImage: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Store every source as a new snapshot")
             case .sources:
                 Text("Source")
                 Spacer()
                 Text("Input level")
+                Divider().frame(height: 14)
                 Button { if let id = model.addSource() { selection = .source(id) } } label: {
                     Label("Add", systemImage: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .help("Add a source on the next free Feral input (⇧⌘N)")
                 Button {
@@ -595,7 +601,8 @@ struct SidebarView: View {
                 } label: {
                     Label("Stereo", systemImage: "square.split.2x1")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .help("Add a stereo source: left and right on two free Feral inputs, paired, 30° apart (⌥⌘N)")
                 Button {
@@ -605,22 +612,26 @@ struct SidebarView: View {
                 } label: {
                     Label("Group", systemImage: "square.stack.3d.up")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .help("Make a source group with the selected sources in it (⌘-click to select several), then tick more in the inspector (⇧⌘G)")
             case .speakers:
                 Text("Speaker")
                 Spacer()
                 Text("Output level")
+                Divider().frame(height: 14)
                 Button { if let id = model.addSpeaker() { selection = .speaker(id) } } label: {
                     Label("Add", systemImage: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Add a speaker on the next free Feral output; set its position in the inspector and tick its output groups")
                 Button { addingLayout = true } label: {
                     Label("Layout", systemImage: "hifispeaker.2")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Add a whole layout from a preset (Dolby Atmos 7.1.4, 5.1, Auro-3D, 22.2, rings, domes, a line), round the listener on free outputs, with an output group")
                 Button {
                     let members = selectedSpeakers(state).map(\.id)
@@ -629,16 +640,19 @@ struct SidebarView: View {
                 } label: {
                     Label("Group", systemImage: "square.stack.3d.up")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Make an output group with the selected speakers in it (⌘-click to select several), then pick its algorithm and tick more speakers in the inspector")
             case .rooms:
                 Text("Room")
                 Spacer()
                 Text("Decay")
+                Divider().frame(height: 14)
                 Button { if let id = model.addRoom() { selection = .room(id) } } label: {
                     Label("Add", systemImage: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(state.show.rooms.count >= Room.maxRooms)
                 .help("Add a reverb room (up to \(Room.maxRooms)); then pick it in each source's Reverb section")
             }
