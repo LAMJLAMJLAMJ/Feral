@@ -13,6 +13,8 @@ import SwiftUI
 /// the main window does not redraw with it.
 final class MotionStore: ObservableObject {
     @Published private(set) var status = MotionStatus()
+    /// A copied clip, to paste into another cell.
+    @Published var clipboard: MotionClip?
 
     func update(_ s: MotionStatus) { if s != status { status = s } }
 
@@ -33,6 +35,10 @@ extension MotionShape {
         case .wander: return "scribble"
         case .path: return "scribble.variable"
         case .follow: return "figure.walk"
+        case .triangle: return "triangle"
+        case .square: return "square"
+        case .waveshaper: return "waveform"
+        case .swarm: return "sparkles"
         }
     }
 }
@@ -110,6 +116,26 @@ extension EngineModel {
 
     func runMotion(_ verb: MotionAction.Verb, track: MotionTrack? = nil, row: Int? = nil, now: Bool = false) {
         send(.motion(action: MotionAction(verb, track: track.map { String($0.number) }, row: row.map(String.init), now: now)))
+    }
+
+    /// Copies (or moves) the clip in one cell to another; a clip already there is replaced.
+    func copyClip(from: (track: UUID, row: Int), to: (track: UUID, row: Int), move: Bool) {
+        guard let m = state?.show.motion else { return }
+        do {
+            for c in try MotionSettings.copy(m, from: from, to: to, move: move) { apply(c) }
+        } catch { lastError = "\(error)" }
+    }
+
+    /// Pastes a copied clip into a cell, as a new clip.
+    func pasteClip(_ clip: MotionClip, track: MotionTrack, row: Int) -> MotionClip {
+        var c = clip
+        c.id = UUID()
+        c.row = row
+        var t = track
+        t.clips.removeAll { $0.row == row }
+        t.clips.append(c)
+        setMotionTrack(t)
+        return c
     }
 
     /// A new clip of this shape on a track's row, sized to the speakers around the listener.
@@ -229,6 +255,7 @@ private struct MotionGrid: View {
         let m = state.show.motion
         let tracks = m.tracks.sorted { $0.number < $1.number }
         let lastRow = max(4, (m.rows.max() ?? 0) + 1)
+        ScrollViewReader { proxy in
         ScrollView([.horizontal, .vertical]) {
             Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 4) {
                 GridRow {
@@ -247,16 +274,58 @@ private struct MotionGrid: View {
                                 if let c = t.clip(row: row) {
                                     MotionClipCell(model: model, store: store, track: t, clip: c, selected: pick == .clip(c.id), pick: $pick)
                                 } else {
-                                    EmptyClipCell(model: model, state: state, track: t, row: row, pick: $pick)
+                                    EmptyClipCell(model: model, store: store, state: state, track: t, row: row, pick: $pick)
                                 }
                             }
                             .frame(width: cellWidth, height: rowHeight)
+                            .id(MotionGrid.cellID(t.id, row))
                         }
                     }
                 }
             }
             .padding(8)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if tracks.count > 6 || lastRow > 6 {
+                MotionMinimap(store: store, tracks: tracks, rows: lastRow) { t, row in
+                    withAnimation { proxy.scrollTo(MotionGrid.cellID(t, row), anchor: .center) }
+                }
+                .padding(8)
+            }
+        }
+        }
+    }
+
+    static func cellID(_ track: UUID, _ row: Int) -> String { "\(track)-\(row)" }
+}
+
+/// The whole grid in small: a dot per clip (green while it plays); click to scroll there.
+private struct MotionMinimap: View {
+    @ObservedObject var store: MotionStore
+    let tracks: [MotionTrack]
+    let rows: Int
+    let go: (UUID, Int) -> Void
+
+    var body: some View {
+        let cell: CGFloat = max(4, min(10, 160 / CGFloat(max(tracks.count, rows))))
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(1...rows, id: \.self) { row in
+                HStack(spacing: 1) {
+                    ForEach(tracks) { t in
+                        let c = t.clip(row: row)
+                        let playing = c.flatMap { store.clip($0.id) } != nil
+                        Rectangle()
+                            .fill(c == nil ? Color.secondary.opacity(0.15) : playing ? Color.green : t.color.opacity(0.8))
+                            .frame(width: cell, height: cell)
+                            .contentShape(Rectangle())
+                            .onTapGesture { go(t.id, row) }
+                    }
+                }
+            }
+        }
+        .padding(4)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+        .help("The whole grid: click to go there")
     }
 }
 
@@ -274,6 +343,14 @@ private struct MotionTrackHeader: View {
                 RoundedRectangle(cornerRadius: 2).fill(track.color).frame(width: 4, height: 14)
                 Text(track.label).font(.callout.bold()).lineLimit(1)
                 Spacer(minLength: 0)
+                MotionToggle(letter: "M", on: track.muted, colour: .orange) {
+                    var t = track; t.muted.toggle(); model.setMotionTrack(t)
+                }
+                .help(track.muted ? "Muted: its clips play on but move nothing. Click to unmute" : "Mute: its clips play on but move nothing")
+                MotionToggle(letter: "S", on: track.solo, colour: .yellow) {
+                    var t = track; t.solo.toggle(); model.setMotionTrack(t)
+                }
+                .help("Solo: while any track is solo, only solo tracks move their sources")
                 Button { model.runMotion(.stop, track: track) } label: { Image(systemName: "stop.fill").font(.caption2) }
                     .buttonStyle(.borderless)
                     .help("Stop this track's clip")
@@ -291,6 +368,23 @@ private struct MotionTrackHeader: View {
                 if pick == .track(track.id) { pick = .timecode }
             }
         }
+    }
+}
+
+/// A small lit letter: a track's mute or solo.
+private struct MotionToggle: View {
+    let letter: String
+    let on: Bool
+    let colour: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(letter).font(.caption2.bold()).frame(width: 14, height: 14)
+                .foregroundStyle(on ? Color.black : Color.secondary)
+                .background(RoundedRectangle(cornerRadius: 3).fill(on ? colour : Color.secondary.opacity(0.15)))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -342,6 +436,7 @@ private struct MotionSceneHeader: View {
         let m = state.show.motion
         let has = m.tracks.contains { $0.clip(row: row) != nil }
         let playing = m.tracks.compactMap { $0.clip(row: row) }.contains { store.clip($0.id)?.state == .playing }
+        let paused = !playing && m.tracks.compactMap { $0.clip(row: row) }.contains { store.clip($0.id)?.state == .paused }
         HStack(spacing: 4) {
             Button { model.runMotion(.play, row: row) } label: {
                 Image(systemName: "play.fill").foregroundStyle(playing ? Color.green : Color.primary)
@@ -349,6 +444,12 @@ private struct MotionSceneHeader: View {
             .buttonStyle(.borderless)
             .disabled(!has)
             .help("Play every clip on this row")
+            Button { model.runMotion(paused ? .resume : .pause, row: row) } label: {
+                Image(systemName: paused ? "playpause.fill" : "pause.fill").foregroundStyle(paused ? Color.yellow : Color.primary)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!has)
+            .help(paused ? "Resume this row's paused clips" : "Pause this row's clips")
             Button { model.runMotion(.stop, row: row) } label: { Image(systemName: "stop.fill") }
                 .buttonStyle(.borderless)
                 .disabled(!has)
@@ -376,13 +477,14 @@ private struct MotionClipCell: View {
 
     var body: some View {
         let s = store.clip(clip.id)
-        let tint: Color = s?.state == .playing ? .green : s?.state == .queued ? .orange : s?.state == .paused ? .yellow : track.color
+        let tint: Color = s?.state == .playing ? .green : s?.state == .queued ? .orange : s?.state == .paused ? .yellow
+            : s?.state == .stopping ? .mint : track.color
         HStack(spacing: 5) {
             Button {
                 if s == nil || s?.state == .paused { model.runMotion(s == nil ? .play : .resume, track: track, row: clip.row) }
                 else { model.runMotion(.stop, track: track, row: clip.row) }
             } label: {
-                Image(systemName: s?.state == .playing || s?.state == .queued ? "stop.fill" : "play.fill").frame(width: 14)
+                Image(systemName: s?.state == .playing || s?.state == .queued || s?.state == .stopping ? "stop.fill" : "play.fill").frame(width: 14)
             }
             .buttonStyle(.borderless)
             .help(s == nil ? "Play this clip" : "Stop this clip")
@@ -405,14 +507,25 @@ private struct MotionClipCell: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(tint.opacity(s == nil ? 0.18 : 0.32)))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.accentColor : tint.opacity(0.6), lineWidth: selected ? 2 : 1))
         .contentShape(Rectangle())
+        .opacity(track.muted ? 0.5 : 1)
         .onTapGesture(count: 2) { model.runMotion(s == nil ? .play : .stop, track: track, row: clip.row) }
         .onTapGesture { pick = .clip(clip.id) }
+        .draggable(MotionGrid.cellID(track.id, clip.row)) {
+            Label(clip.label, systemImage: clip.shape.symbol).padding(4).background(track.color.opacity(0.4), in: RoundedRectangle(cornerRadius: 4))
+        }
+        .dropDestination(for: String.self) { items, _ in
+            dropClip(items, on: track, row: clip.row, model: model)
+        }
         .contextMenu {
             Button("Play") { model.runMotion(.play, track: track, row: clip.row) }
             Button("Play now (not on the beat)") { model.runMotion(.play, track: track, row: clip.row, now: true) }
             Button("Pause") { model.runMotion(.pause, track: track, row: clip.row) }
             Button("Stop") { model.runMotion(.stop, track: track, row: clip.row) }
             Divider()
+            Button("Copy") { store.clipboard = clip }
+            if let copied = store.clipboard, copied.id != clip.id {
+                Button("Paste over this clip") { pick = .clip(model.pasteClip(copied, track: track, row: clip.row).id) }
+            }
             Button("Duplicate to the next free row") {
                 var c = clip
                 c.id = UUID()
@@ -436,8 +549,18 @@ private struct MotionClipCell: View {
     }
 }
 
+/// A clip dragged onto a cell (as "track-row"): moved there, or copied with ⌥ held.
+private func dropClip(_ items: [String], on track: MotionTrack, row: Int, model: EngineModel) -> Bool {
+    guard let item = items.first, item.count > 37, let id = UUID(uuidString: String(item.prefix(36))),
+          let from = Int(item.dropFirst(37)) else { return false }
+    if id == track.id && from == row { return false }
+    model.copyClip(from: (id, from), to: (track.id, row), move: !NSEvent.modifierFlags.contains(.option))
+    return true
+}
+
 private struct EmptyClipCell: View {
     @ObservedObject var model: EngineModel
+    @ObservedObject var store: MotionStore
     let state: ShowState
     let track: MotionTrack
     let row: Int
@@ -445,6 +568,10 @@ private struct EmptyClipCell: View {
 
     var body: some View {
         Menu {
+            if let copied = store.clipboard {
+                Button("Paste \(copied.label)") { pick = .clip(model.pasteClip(copied, track: track, row: row).id) }
+                Divider()
+            }
             ForEach(MotionShape.allCases, id: \.self) { shape in
                 Button { pick = .clip(model.addClip(shape, track: track, row: row, state: state).id) } label: {
                     Label(shape.label, systemImage: shape.symbol)
@@ -458,7 +585,9 @@ private struct EmptyClipCell: View {
         .menuIndicator(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [3])))
-        .help("Add a clip on row \(row) of track \(track.label)")
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { items, _ in dropClip(items, on: track, row: row, model: model) }
+        .help("Add or paste a clip on row \(row) of track \(track.label), or drag a clip here (⌥ to copy it)")
     }
 }
 
@@ -498,12 +627,13 @@ private struct MotionPlan: View {
                     .onChanged { g in changed(g, frame) }
                     .onEnded { g in ended(g, frame) }
             )
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { t in doubleClicked(t.location, frame) })
             .overlay(alignment: .topLeading) {
                 Group {
                     if drawing {
                         Text("Draw the path with the mouse; it is sent when you let go")
                     } else if selected != nil {
-                        Text("Drag the dot to move the path, the square to size it, the ring to turn it")
+                        Text("Drag the dot to move the path, the square to size it, the ring to turn it; double-click a path to play or stop it")
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -567,8 +697,8 @@ private struct MotionPlan: View {
 
     private func path(_ c: MotionClip, _ f: PlanFrame) -> Path {
         var p = Path()
-        let passes = c.shape == .wander ? 3.0 : 1.0
-        let n = c.shape == .wander ? 600 : 240
+        let passes = c.shape == .wander || c.shape == .swarm ? 3.0 : 1.0
+        let n = c.shape == .wander || c.shape == .swarm ? 600 : 240
         for k in 0...n {
             let q = f.point(c.point(at: passes * Double(k) / Double(n) * 0.9999))
             if k == 0 { p.move(to: q) } else { p.addLine(to: q) }
@@ -603,6 +733,27 @@ private struct MotionPlan: View {
     }
 
     // Gestures
+
+    /// Double-click on a path drawn here (the selected clip's, or a playing one's): plays it, or stops it
+    /// if it plays.
+    private func doubleClicked(_ at: CGPoint, _ f: PlanFrame) {
+        guard !drawing else { return }
+        let m = state.show.motion
+        var candidates = store.status.clips.compactMap { m.clip($0.clip) }
+        if let sel = selected, !candidates.contains(where: { $0.clip.id == sel.clip.id }) { candidates.append(sel) }
+        var best: (track: MotionTrack, clip: MotionClip, d: CGFloat)?
+        for (t, c) in candidates where c.shape != .follow {
+            let passes = c.shape == .wander || c.shape == .swarm ? 3.0 : 1.0
+            for k in 0...240 {
+                let q = f.point(c.point(at: passes * Double(k) / 240 * 0.9999))
+                let d = hypot(q.x - at.x, q.y - at.y)
+                if d < (best?.d ?? 8) { best = (t, c, d) }
+            }
+        }
+        guard let hit = best else { return }
+        let playing = store.clip(hit.clip.id) != nil
+        model.runMotion(playing ? .stop : .play, track: hit.track, row: hit.clip.row)
+    }
 
     private func changed(_ g: DragGesture.Value, _ f: PlanFrame) {
         if frozen == nil { frozen = bounds() }
@@ -782,6 +933,16 @@ private struct MotionClipInspector: View {
                 case .spiral:
                     field("Turns", clip.turns) { $0.turns = $1 }
                     field("Inner", clip.inner, "of the size") { $0.inner = min(max($1, 0), 0.99) }
+                case .waveshaper:
+                    Picker("Wave", selection: Binding(get: { clip.waveform }, set: { v in set { $0.waveform = v } })) {
+                        ForEach(MotionWaveform.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    field("Waves across", clip.cycles) { $0.cycles = min(max($1, 0.1), 100) }
+                    field("Phase", clip.phase, "°") { $0.phase = $1 }
+                case .swarm:
+                    field("Spread", clip.swarmSpread, "of the box") { $0.swarmSpread = min(max($1, 0), 1) }
+                    field("Jitter", clip.swarmSpeed, "× faster") { $0.swarmSpeed = min(max($1, 0), 100) }
+                    Text("Each source strays round a centre that wanders inside the box.").font(.caption).foregroundStyle(.secondary)
                 case .path:
                     LabeledContent("Drawn") { Text("\(clip.points.count) points") }
                     Toggle("Join the end to the start", isOn: Binding(get: { clip.closed }, set: { v in set { $0.closed = v } }))
@@ -807,7 +968,11 @@ private struct MotionClipInspector: View {
                     Text("Backward").tag(MotionDirection.backward)
                     Text("There and back").tag(MotionDirection.pingPong)
                 }
-                .disabled(clip.shape == .wander || clip.shape == .follow)
+                .disabled(!clip.shape.hasDirection)
+                Picker("Easing", selection: Binding(get: { clip.easing }, set: { v in set { $0.easing = v } })) {
+                    ForEach(MotionEasing.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .disabled(!clip.shape.hasDirection)
                 Picker("Plays", selection: Binding(get: { clip.loop }, set: { v in set { $0.loop = v } })) {
                     Text("Round and round").tag(MotionLoop.loop)
                     Text("Once").tag(MotionLoop.once)
@@ -836,7 +1001,10 @@ private struct MotionClipInspector: View {
                     Text("On the next beat").tag(MotionStart.beat)
                     Text("On the next bar").tag(MotionStart.bar)
                 }
-                field("Glide on", clip.glideSeconds, "s") { $0.glideSeconds = min(max($1, 0), 60) }
+                field("Fade in (glide on)", clip.glideSeconds, "s") { $0.glideSeconds = min(max($1, 0), 60) }
+                field("Fade out (glide home)", clip.fadeOutSeconds, "s") { $0.fadeOutSeconds = min(max($1, 0), 60) }
+                Text("Fade out: when stopped, the sources glide back to where they were before the clip. 0 leaves them where they are.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if track.members(in: state).count > 1 {
                 Section("Several sources") {
@@ -846,6 +1014,7 @@ private struct MotionClipInspector: View {
                     }
                     if clip.groupMode == .spread {
                         field("Spacing", clip.spacing, "of a pass") { $0.spacing = min(max($1, 0), 1) }
+                        field("Scatter", clip.scatter, "off the path") { $0.scatter = min(max($1, 0), 1) }
                     }
                 }
             }
@@ -868,6 +1037,12 @@ private struct MotionTrackInspector: View {
                     .onSubmit { var t = track; t.name = name.isEmpty ? nil : name; model.setMotionTrack(t) }
                     .onAppear { name = track.name ?? "" }
                     .onChange(of: track.id) { _, _ in name = track.name ?? "" }
+                Toggle("Mute (its clips play on but move nothing)", isOn: Binding(get: { track.muted }, set: { v in
+                    var t = track; t.muted = v; model.setMotionTrack(t)
+                }))
+                Toggle("Solo (only solo tracks move)", isOn: Binding(get: { track.solo }, set: { v in
+                    var t = track; t.solo = v; model.setMotionTrack(t)
+                }))
                 Picker("Moves", selection: Binding(get: { track.sourceGroup }, set: { v in
                     var t = track; t.sourceGroup = v; model.setMotionTrack(t)
                 })) {
@@ -919,6 +1094,7 @@ private struct MotionSceneInspector: View {
                 HStack {
                     Button("Play") { model.runMotion(.play, row: row) }
                     Button("Play now") { model.runMotion(.play, row: row, now: true) }
+                    Button("Pause") { model.runMotion(.pause, row: row) }
                     Button("Resume") { model.runMotion(.resume, row: row) }
                     Button("Stop") { model.runMotion(.stop, row: row) }
                 }

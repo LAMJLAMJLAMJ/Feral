@@ -396,7 +396,10 @@ default:
     feral-cli motion add SHAPE SOURCE... [track=N] [row=R] [seconds=S|beats=B|bars=B] [size=W,D[,H]]
               [centre=X,Y,Z] [rotation=DEG] [tilt=DEG] [loop=loop|once|N] [then=stop|next|first|random|row:N]
               [start=free|beat|bar] [glide=S] [speed=X] [spacing=0-1] [shape=keep] [leader=SOURCE] [delay=S]
-                                                      add a clip; SHAPE: circle, line, figure8, spiral, wander, follow
+              [ease=easeInOut] [fadeout=S] [scatter=0-1] [wave=sine|triangle|saw|square] [cycles=N]
+              [spread=0-1] [jitter=X]              (spread and jitter: swarm; wave and cycles: waveshaper)
+                                                      add a clip; SHAPE: circle, line, figure8, spiral, wander, follow,
+                                                      triangle, square, waveshaper, swarm
     feral-cli motion play|stop|pause|resume scene ROW | clip TRACK ROW | track TRACK [now]
     feral-cli motion play | pause | stop              run or pause the motion clock; stop every clip
     feral-cli motion bpm BPM [BEATS] | speed X        the tempo (beats a bar), every clip's speed
@@ -406,6 +409,8 @@ default:
     feral-cli motion fps 24|25|29.97|30               the frame rate timecode triggers are written in
     feral-cli motion chase on|off                     on: a timecode jump recalls the snapshot that should be up
     feral-cli motion remove TRACK                     remove a track and its clips
+    feral-cli motion mute|solo TRACK [on|off]         mute a track, or move only solo tracks (no on/off: toggle)
+    feral-cli motion copy|move TRACK ROW to TRACK ROW copy or move a clip to another cell
     feral-cli ltc-wav OUT.wav [--start T] [--seconds S] [--fps F]   write LTC to play into Feral (default 01:00:00:00, 60 s, 25)
 
     OSC and MIDI, as QLab, a console or Max would send them:

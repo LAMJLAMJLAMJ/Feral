@@ -10,6 +10,8 @@ public struct MotionPlayer {
         case queued(at: Double)
         case playing
         case paused
+        /// Stopped, its sources gliding back to where they were when it started (its fade out).
+        case stopping
     }
 
     /// A clip that is playing (one per track at most).
@@ -29,12 +31,21 @@ public struct MotionPlayer {
         var pausedAt: Double = 0
         /// keepShape: each source's place around the group's centre.
         var shape: [UUID: Position] = [:]
+        /// Where its sources were before motion moved them (a fade out's goal), and where it last put them.
+        var home: [UUID: Position] = [:]
+        var last: [UUID: Position] = [:]
+        /// The fade out: from where, since when, how long.
+        var fadeFrom: [UUID: Position] = [:]
+        var fadeStart: Double = 0
+        var fadeSeconds: Double = 0
+        /// Its track is muted (or another is solo): it plays on without moving its sources.
+        var silent = false
 
         /// Passes played at clock time `t`.
         public func progress(at t: Double) -> Double {
             switch state {
             case .queued: return 0
-            case .paused: return progress0
+            case .paused, .stopping: return progress0
             case .playing: return max(0, progress0 + (t - t0) * rate)
             }
         }
@@ -114,14 +125,18 @@ public struct MotionPlayer {
                 case .pause:
                     if p?.clip == clip.id { r.add(pause(track: track.id, clock: clock)) }
                 case .stop:
-                    if p?.clip == clip.id { r.add(stop(track: track.id)) }
+                    if p?.clip == clip.id { r.add(stop(track: track.id, clip: clip, clock: clock, now: a.now)) }
                 }
             }
             r.log.append("motion: \(a.verb.rawValue) scene \(m.sceneName(n).map { "\(n) \($0)" } ?? "\(n)") (\(clips.count) clip(s))")
         case (nil, nil):
             switch a.verb {
             case .stop:
-                r.add(stopAll())
+                if a.now { r.add(stopAll()) } else {
+                    for p in playing {
+                        r.add(stop(track: p.track, clip: m.track(p.track)?.clip(p.clip), clock: clock, now: false))
+                    }
+                }
             case .resume:
                 for p in playing where p.state == .paused { r.add(resume(track: p.track, clock: clock)) }
             case .play, .pause:
@@ -144,13 +159,13 @@ public struct MotionPlayer {
         case .pause:
             return p?.clip == clip.id ? pause(track: track.id, clock: clock) : Result()
         case .stop:
-            return p?.clip == clip.id ? stop(track: track.id) : Result()
+            return p?.clip == clip.id ? stop(track: track.id, clip: clip, clock: clock, now: a.now) : Result()
         }
     }
 
     /// Starts (or restarts) a clip on its track, at once or on its beat or bar.
     public mutating func start(_ clip: MotionClip, track: MotionTrack, state: ShowState, clock: Double, now: Bool = false,
-                               glideFrom: [UUID: Position]? = nil) -> Result {
+                               glideFrom: [UUID: Position]? = nil, home: [UUID: Position]? = nil) -> Result {
         var r = Result()
         let tempo = state.show.motion.tempo
         var at = clock
@@ -166,6 +181,9 @@ public struct MotionPlayer {
         let members = track.members(in: state)
         var p = Playing(clip: clip.id, track: track.id, members: members, state: .queued(at: at), t0: at, progress0: 0,
                         rate: MotionPlayer.rate(clip, tempo))
+        // Home is where the sources were before any clip moved them, so a chain of clips (or a clip
+        // that replaces one) fades back to where the first one found them.
+        p.home = home ?? old?.home ?? [:]
         if let old, at > clock {
             // Until the new clip starts, the old one's sources stay where they are, still motion's.
             r.log.append("motion: track \(track.label) waits for the \(clip.startOn.rawValue) to start \(clip.label)")
@@ -196,6 +214,11 @@ public struct MotionPlayer {
         p.glideFrom = [:]
         for id in p.members {
             if let g = glideFrom?[id] { p.glideFrom[id] = g } else if let s = state.source(id) { p.glideFrom[id] = s.position }
+            if p.home[id] == nil, let s = state.source(id) { p.home[id] = s.position }
+        }
+        for id in Array(p.home.keys) where !p.members.contains(id) { p.home[id] = nil }
+        for i in playing.indices where playing[i].track != p.track {
+            for id in p.members { if let h = playing[i].home[id], glideFrom?[id] == nil { p.home[id] = h } }
         }
         if clip.groupMode == .keepShape, !p.members.isEmpty {
             let start = p.members.compactMap { p.glideFrom[$0] }
@@ -213,6 +236,25 @@ public struct MotionPlayer {
         r.changed = true
         let name = state.show.motion.track(p.track)?.label ?? "?"
         r.log.append("motion: track \(name) plays \(clip.label) (row \(clip.row)), \(p.members.count) source(s)")
+        return r
+    }
+
+    /// Stops a track's clip with its fade out (none when `now`, when it has none, or when it is fading
+    /// out already: a second stop ends the fade).
+    public mutating func stop(track: UUID, clip: MotionClip?, clock: Double, now: Bool) -> Result {
+        guard let i = playing.firstIndex(where: { $0.track == track }) else { return Result() }
+        let p = playing[i]
+        let fade = clip?.fadeOutSeconds ?? 0
+        var started = true
+        if case .queued = p.state { started = false }
+        guard !now, fade > 0, started, p.state != .stopping, !p.last.isEmpty else { return stop(track: track) }
+        playing[i].progress0 = p.progress(at: clock)
+        playing[i].state = .stopping
+        playing[i].fadeFrom = p.last
+        playing[i].fadeStart = clock
+        playing[i].fadeSeconds = fade
+        var r = Result(); r.changed = true
+        r.log.append("motion: \(clip?.label ?? "a clip") fades back over \(fade) s")
         return r
     }
 
@@ -301,6 +343,35 @@ public struct MotionPlayer {
                 r.changed = true
                 if p.members.isEmpty { playing.remove(at: i); continue }
             }
+            if p.state == .stopping {
+                let w = p.fadeSeconds > 0 ? FadeCurve.sCurve.apply(min(max((clock - p.fadeStart) / p.fadeSeconds, 0), 1)) : 1
+                for id in p.members {
+                    guard let a = p.fadeFrom[id] ?? p.last[id], let b = p.home[id] else { continue }
+                    let q = Position(a.x + (b.x - a.x) * w, a.y + (b.y - a.y) * w, a.z + (b.z - a.z) * w)
+                    r.updates.append(SourceUpdate(id: id, values: SourceValues(position: q)))
+                    p.last[id] = q
+                }
+                if clock - p.fadeStart >= p.fadeSeconds {
+                    r.released += p.members
+                    r.changed = true
+                    r.log.append("motion: \(clip.label) is back; its sources go back to cues")
+                    playing.remove(at: i)
+                    continue
+                }
+                playing[i] = p
+                i += 1
+                continue
+            }
+            // Muted (or another track solo): play on, move nothing; back on, glide onto the path.
+            let audible = motion.audible(track)
+            if !audible {
+                if !p.silent { p.silent = true; r.changed = true }
+            } else if p.silent {
+                p.silent = false
+                r.changed = true
+                p.glideStart = clock
+                for id in p.members { if let s = state.source(id) { p.glideFrom[id] = s.position } }
+            }
             if p.state == .playing {
                 // The speed, length or tempo changed: carry on from here at the new rate.
                 let rate = MotionPlayer.rate(clip, motion.tempo)
@@ -317,7 +388,10 @@ public struct MotionPlayer {
             if finished, let limit { progress = limit - 1e-9 }
             let positions = MotionPlayer.positions(clip: clip, playing: p, progress: progress, clock: clock, state: state,
                                                    leader: { id, t in self.leaderPosition(id, at: t, state: state) })
-            r.updates += p.members.compactMap { id in positions[id].map { SourceUpdate(id: id, values: SourceValues(position: $0)) } }
+            if audible {
+                r.updates += p.members.compactMap { id in positions[id].map { SourceUpdate(id: id, values: SourceValues(position: $0)) } }
+                for (id, q) in positions { p.last[id] = q }
+            }
             playing[i] = p
             if finished {
                 r.add(finish(clip: clip, track: track, state: state, clock: clock, at: positions))
@@ -343,13 +417,14 @@ public struct MotionPlayer {
             let others = rows.filter { $0 != clip.row }
             next = others.isEmpty ? clip.row : others[Int(random() * Double(others.count)) % others.count]
         }
+        let home = playing(track: track.id)?.home
         if let n = next, let c = track.clip(row: n) {
-            var r = start(c, track: track, state: state, clock: clock, now: true, glideFrom: positions)
+            var r = start(c, track: track, state: state, clock: clock, now: true, glideFrom: positions, home: home)
             r.log.insert("motion: \(clip.label) finished; track \(track.label) goes on to row \(n)", at: 0)
             return r
         }
-        var r = stop(track: track.id)
-        r.log.append("motion: \(clip.label) finished on track \(track.label); its sources go back to cues")
+        var r = stop(track: track.id, clip: clip, clock: clock, now: false)
+        r.log.append("motion: \(clip.label) finished on track \(track.label)")
         return r
     }
 
@@ -419,6 +494,7 @@ public struct MotionPlayer {
                 target = Position(c.x + o.x, c.y + o.y, c.z + o.z)
             } else {
                 target = clip.point(at: progress + clip.spacing * Double(k) / Double(max(n, 1)), member: k)
+                if clip.scatter > 0, n > 1 { target = clip.scattered(target, member: k) }
             }
             if glide < 1, let from = p.glideFrom[id] {
                 target = Position(from.x + (target.x - from.x) * glide, from.y + (target.y - from.y) * glide,
@@ -464,6 +540,7 @@ public struct MotionPlayer {
             case .queued: s = .queued
             case .playing: s = .playing
             case .paused: s = .paused
+            case .stopping: s = .stopping
             }
             return MotionClipStatus(track: p.track, clip: p.clip, state: s, progress: p.progress(at: clock), sources: p.members)
         }
@@ -472,7 +549,7 @@ public struct MotionPlayer {
 
 /// A playing clip, as clients show it.
 public struct MotionClipStatus: Codable, Equatable {
-    public enum State: String, Codable { case queued, playing, paused }
+    public enum State: String, Codable { case queued, playing, paused, stopping }
     public var track: UUID
     public var clip: UUID
     public var state: State
@@ -505,8 +582,35 @@ public struct MotionStatus: Codable, Equatable {
 extension MotionClip {
     /// The point `progress` passes in, in the venue, for source `member` (wander gives each its own).
     public func point(at progress: Double, member: Int = 0) -> Position {
-        local(MotionClip.place(progress + offset, direction: shape == .wander ? .forward : direction), progress: progress, member: member)
+        let f = MotionClip.place(progress + offset, direction: shape.hasDirection ? direction : .forward)
+        return local(shape.hasDirection ? easing.apply(f) : f, progress: progress, member: member)
     }
+
+    /// A spread source `member`'s place off the path: its own fixed direction and distance, up to
+    /// `scatter` of half the clip's size, turned with the clip.
+    func scattered(_ p: Position, member: Int) -> Position {
+        let s = MotionClip.seeds(id, member + 101)
+        let angle = 2 * Double.pi * s.0, r = scatter * s.1.squareRoot()
+        let x = r * cos(angle) * sizeX / 2, y = r * sin(angle) * sizeY / 2
+        let z = scatter * (2 * s.2 - 1) * sizeZ / 2
+        let a = rotation * .pi / 180
+        return Position(p.x + x * cos(a) - y * sin(a), p.y + x * sin(a) + y * cos(a), p.z + z)
+    }
+
+    /// Sums of slow sines at unrelated rates, staying within -1 to 1 (wander and swarm).
+    static func wander(_ x: Double, _ s: (Double, Double, Double, Double, Double, Double)) -> (Double, Double, Double) {
+        let tau = 2 * Double.pi
+        return (0.6 * sin(tau * (0.37 * x + s.0)) + 0.4 * sin(tau * (0.89 * x + s.1)),
+                0.6 * sin(tau * (0.41 * x + s.2)) + 0.4 * sin(tau * (0.97 * x + s.3)),
+                0.6 * sin(tau * (0.29 * x + s.4)) + 0.4 * sin(tau * (0.71 * x + s.5)))
+    }
+
+    /// The corners of the triangle and square, in the clip's frame, from the stage side.
+    static let triangleCorners: [Position] = (0..<3).map { k in
+        let a = 2 * Double.pi * Double(k) / 3
+        return Position(sin(a), -cos(a), 0)
+    }
+    static let squareCorners = [Position(0, -1, 0), Position(1, -1, 0), Position(1, 1, 0), Position(-1, 1, 0), Position(-1, -1, 0)]
 
     /// Where along a pass (0 to 1) `x` passes in is, running `direction`.
     static func place(_ x: Double, direction: MotionDirection) -> Double {
@@ -535,12 +639,24 @@ extension MotionClip {
             let r = inner + (1 - inner) * f, a = tau * turns * f
             u = r * sin(a); v = -r * cos(a); w = 2 * f - 1
         case .wander:
-            // Sums of slow sines at unrelated rates, one set per source, staying within -1 to 1.
+            // One set of slow sines per source.
+            (u, v, w) = MotionClip.wander(progress + offset, MotionClip.seeds(id, member))
+        case .swarm:
+            // The flock's centre wanders; each source strays round it, faster.
             let x = progress + offset
-            let s = MotionClip.seeds(id, member)
-            u = 0.6 * sin(tau * (0.37 * x + s.0)) + 0.4 * sin(tau * (0.89 * x + s.1))
-            v = 0.6 * sin(tau * (0.41 * x + s.2)) + 0.4 * sin(tau * (0.97 * x + s.3))
-            w = 0.6 * sin(tau * (0.29 * x + s.4)) + 0.4 * sin(tau * (0.71 * x + s.5))
+            let c = MotionClip.wander(x, MotionClip.seeds(id, -1))
+            let o = MotionClip.wander(x * swarmSpeed, MotionClip.seeds(id, member))
+            let k = swarmSpread
+            u = (1 - k) * c.0 + k * o.0; v = (1 - k) * c.1 + k * o.1; w = (1 - k) * c.2 + k * o.2
+        case .triangle:
+            let p = MotionClip.along(MotionClip.triangleCorners, closed: true, f)
+            u = p.x; v = p.y
+        case .square:
+            let p = MotionClip.along(MotionClip.squareCorners, closed: true, f)
+            u = p.x; v = p.y
+        case .waveshaper:
+            u = 2 * f - 1
+            v = waveform.value(cycles * f + phase / 360)
         case .path:
             let p = MotionClip.along(points, closed: closed, f)
             u = p.x; v = p.y; w = p.z

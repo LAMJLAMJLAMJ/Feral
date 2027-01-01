@@ -9,7 +9,12 @@ import Foundation
 //   feral-cli motion add SHAPE SOURCE... [track=N] [row=R] [seconds=S | beats=B | bars=B] [size=W,D[,H]]
 //             [centre=X,Y,Z] [rotation=DEG] [tilt=DEG] [loop=loop|once|N] [then=stop|next|first|random|row:N]
 //             [start=free|beat|bar] [glide=S] [speed=X] [spacing=0-1] [shape=keep] [leader=SOURCE] [delay=S]
-//                                                      add a clip (SHAPE: circle, line, figure8, spiral, wander, follow)
+//             [ease=linear|easeIn|easeOut|easeInOut] [fadeout=S] [scatter=0-1] [wave=sine|triangle|saw|square]
+//             [cycles=N] [spread=0-1] [jitter=X]
+//                                                      add a clip (SHAPE: circle, line, figure8, spiral, wander,
+//                                                      follow, triangle, square, waveshaper, swarm)
+//   feral-cli motion mute|solo TRACK [on|off]          a track moves nothing (mute), or only solo tracks move
+//   feral-cli motion copy TRACK ROW [to] TRACK ROW     copy a clip to another cell (move: the same, moving it)
 //   feral-cli motion play|stop|pause|resume scene ROW | clip TRACK ROW | track TRACK [now]
 //   feral-cli motion play|pause|stop                   the motion clock (Play, Pause) or every clip (stop)
 //   feral-cli motion bpm 120 [4]                       the tempo (and beats in a bar)
@@ -128,6 +133,19 @@ func parseMotionClip(_ words: [String], _ state: ShowState) -> MotionTrack {
         c.leader = s.id
     }
     if shape == .follow && c.leader == nil { fail("motion add follow: leader=SOURCE, the source to follow") }
+    if let e = take("ease") {
+        guard let v = MotionEasing(rawValue: e) else { fail("motion add: ease=linear, easeIn, easeOut or easeInOut") }
+        c.easing = v
+    }
+    if let f = number("fadeout") { c.fadeOutSeconds = f }
+    if let s = number("scatter") { c.scatter = s }
+    if let w = take("wave") {
+        guard let v = MotionWaveform(rawValue: w) else { fail("motion add: wave=sine, triangle, saw or square") }
+        c.waveform = v
+    }
+    if let n = number("cycles") { c.cycles = n }
+    if let s = number("spread") { c.swarmSpread = s }
+    if let s = number("jitter") { c.swarmSpeed = s }
     if let n = take("name") { c.name = n }
     guard settings.isEmpty else { fail("motion add: \(settings.keys.sorted().joined(separator: ", "))? See feral-cli help") }
     do { try c.check("motion add") } catch { fail("\(error)") }
@@ -147,7 +165,8 @@ func printMotion(_ state: ShowState, _ status: MotionStatus?) {
     if m.tracks.isEmpty { print("no motion tracks; add a clip with feral-cli motion add circle 1") }
     for track in m.tracks.sorted(by: { $0.number < $1.number }) {
         let names = track.members(in: state).compactMap { state.source($0)?.label }.joined(separator: ", ")
-        print("track \(track.label): \(names.isEmpty ? "no sources" : names)")
+        let flags = (track.muted ? " MUTED" : "") + (track.solo ? " SOLO" : "")
+        print("track \(track.label): \(names.isEmpty ? "no sources" : names)" + flags)
         for c in track.clips.sorted(by: { $0.row < $1.row }) {
             let playing = status?.clip(c.id).map { "  \($0.state.rawValue.uppercased()) pass \(String(format: "%.2f", $0.progress))" } ?? ""
             let unit = c.unit == .seconds ? "s" : c.unit.rawValue
@@ -202,6 +221,29 @@ func runMotionCommand(_ args: [String]) {
         applied(.setMotionTrack(track: track))
         print("track \(track.label): clip on row \(track.clips.last!.row), \(track.clips.last!.label); "
               + "play it with feral-cli motion play clip \(track.number) \(track.clips.last!.row)")
+    case "mute", "solo":
+        guard args.count >= 2, var t = m.track(matching: args[1]) else { fail("motion \(args[0]) TRACK [on|off]") }
+        let current = args[0] == "mute" ? t.muted : t.solo
+        let on: Bool
+        switch args.count > 2 ? args[2] : "" {
+        case "": on = !current
+        case "on": on = true
+        case "off": on = false
+        default: fail("motion \(args[0]) TRACK on or off")
+        }
+        if args[0] == "mute" { t.muted = on } else { t.solo = on }
+        applied(.setMotionTrack(track: t))
+        print("track \(t.label): \(args[0]) \(on ? "on" : "off")")
+    case "copy", "move":
+        let w = args.dropFirst().filter { $0 != "to" }
+        guard w.count == 4, let from = m.track(matching: w[w.startIndex]), let to = m.track(matching: w[w.startIndex + 2]),
+              let fromRow = m.row(matching: w[w.startIndex + 1]), let toRow = m.row(matching: w[w.startIndex + 3]) else {
+            fail("motion \(args[0]) TRACK ROW to TRACK ROW")
+        }
+        do {
+            for c in try MotionSettings.copy(m, from: (from.id, fromRow), to: (to.id, toRow), move: args[0] == "move") { applied(c) }
+        } catch { fail("\(error)") }
+        print("\(args[0] == "move" ? "moved" : "copied") track \(from.label) row \(fromRow) to track \(to.label) row \(toRow)")
     case "remove":
         guard args.count == 2, let t = m.track(matching: args[1]) else { fail("motion remove TRACK (a number from feral-cli motion)") }
         applied(.removeMotionTrack(id: t.id))

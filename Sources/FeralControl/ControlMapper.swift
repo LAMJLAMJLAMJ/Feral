@@ -35,7 +35,8 @@ import Foundation
 //   /feral/motion/bpm BPM, /speed X         the tempo, and the speed of every clip
 //   /feral/motion/clip/{track}/{row}/speed X   also /length X, /centre X Y Z, /size W D [H],
 //                                           /rotation DEG, /tilt DEG, /offset 0-1, /spacing 0-1,
-//                                           /glide SECONDS
+//                                           /glide SECONDS, /scatter 0-1, /fadeout SECONDS
+//   /feral/motion/track/{track}/mute 0|1    also /solo 0|1 (no argument: toggle)
 //   /feral/subscribe [PORT] ["adm"]         send me every change (to PORT, else to where this came from)
 //   /feral/unsubscribe [PORT]
 //   /feral/ping                             answers /feral/pong
@@ -161,6 +162,16 @@ public struct ControlMapper {
             return [.apply(.setMotionTransport(tempo: motion.tempo, scenes: motion.scenes, timecodeTriggers: motion.timecodeTriggers))]
         case ("scene", 4):
             return [.motion(MotionAction(try verb(p[3]), row: p[2], now: now))]
+        case ("track", 4) where p[3] == "mute" || p[3] == "solo":
+            guard var track = motion.track(matching: p[2]) else { throw OSCError("\(m.address): no motion track \(p[2])") }
+            let on: Bool
+            if let first = a.first {
+                on = try num(first, m) != 0
+            } else {
+                on = p[3] == "mute" ? !track.muted : !track.solo
+            }
+            if p[3] == "mute" { track.muted = on } else { track.solo = on }
+            return [.apply(.setMotionTrack(track: track))]
         case ("track", 4):
             return [.motion(MotionAction(try verb(p[3]), track: p[2], now: now))]
         case ("clip", 5) where MotionAction.Verb(rawValue: p[4]) != nil:
@@ -185,6 +196,8 @@ public struct ControlMapper {
             case "offset": try count(a, 1, m); c.offset = try num(a[0], m)
             case "spacing": try count(a, 1, m); c.spacing = try num(a[0], m)
             case "glide": try count(a, 1, m); c.glideSeconds = try num(a[0], m)
+            case "scatter": try count(a, 1, m); c.scatter = try num(a[0], m)
+            case "fadeout": try count(a, 1, m); c.fadeOutSeconds = try num(a[0], m)
             default: throw OSCError("no motion clip setting \(p[4])")
             }
             try c.check("\(m.address)")
