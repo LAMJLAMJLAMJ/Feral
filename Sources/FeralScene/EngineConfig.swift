@@ -85,6 +85,8 @@ public struct EngineConfig: Codable, Equatable {
     public var speakerSets: [SpeakerSet] = []
     /// The reverb's rooms (set from the show; not in engine.json).
     public var rooms: [RoomConfig] = []
+    /// The Master fader (linear, from the show's mix; not in engine.json).
+    public var masterGain: Double = 1
     /// The most a room mic sends to its room's tail, in dB: its reverb send is held at or below it,
     /// so the send fader can't push the loop of mics, rooms and speakers past it. It doesn't know the
     /// loop's real gain (the mic's trim and gain still count); measuring that comes later.

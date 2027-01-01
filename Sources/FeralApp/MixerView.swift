@@ -71,6 +71,17 @@ struct MixerView: View {
 
     @ViewBuilder
     private func strips(_ state: ShowState) -> some View {
+        HStack(spacing: 0) {
+            channelStrips(state)
+            Divider()
+            MixStrips(model: model, mix: state.mix)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+        }
+    }
+
+    @ViewBuilder
+    private func channelStrips(_ state: ShowState) -> some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 2) {
                 if groupsFirst {
@@ -104,6 +115,43 @@ struct MixerView: View {
 
     private func isRightOfPair(_ id: UUID, _ state: ShowState) -> Bool {
         state.show.sourceGroups.contains { $0.stereo && $0.sources.count >= 2 && $0.sources[1] == id && state.source($0.sources[0]) != nil }
+    }
+}
+
+/// The show's Master and Reverb faders, always at the right of the mixer.
+private struct MixStrips: View {
+    @ObservedObject var model: EngineModel
+    let mix: Mix
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 2) {
+            strip("Master", db: mix.masterDB, mute: mix.masterMute,
+                  help: "Every speaker output (not the binaural or monitor outputs)") { m, v in m.masterDB = v } muted: { m in m.masterMute.toggle() }
+            strip("Reverb", db: mix.reverbDB, mute: mix.reverbMute,
+                  help: "Every room's tail and every reflection. In a room that room mics feed, it sets the ordinary sources' sends instead, so the mics' loop stays where it is.") { m, v in m.reverbDB = v } muted: { m in m.reverbMute.toggle() }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func strip(_ name: String, db: Double, mute: Bool, help: String, set: @escaping (inout Mix, Double) -> Void,
+                       muted: @escaping (inout Mix) -> Void) -> some View {
+        StripFrame(selected: false) {
+            StripTitle(number: "", name: name, color: .secondary, select: {})
+            Spacer().frame(height: 4)
+            Fader(value: db) { v in
+                var m = model.state?.mix ?? mix
+                set(&m, v)
+                model.apply(.setMix(mix: m))
+            }
+            .frame(maxHeight: .infinity)
+            Text(Fader.text(db)).font(.caption.monospacedDigit())
+            MuteButton(on: mute) {
+                var m = model.state?.mix ?? mix
+                muted(&m)
+                model.apply(.setMix(mix: m))
+            }
+        }
+        .help(help)
     }
 }
 

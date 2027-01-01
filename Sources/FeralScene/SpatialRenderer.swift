@@ -25,6 +25,8 @@ public final class SpatialRenderer {
     private let lfeOutputs: [Int]
     private let routing: Routing?
     private let outputParams: [Int: OutputParams]
+    /// The Master fader (linear), on every speaker output.
+    public private(set) var masterGain: Double
     /// The sources as they are now (config.sources with every move and update since).
     public private(set) var sources: [SourceConfig]
     public var positions: [Position] { sources.map(\.position) }
@@ -80,9 +82,58 @@ public final class SpatialRenderer {
                 ? points.withUnsafeBufferPointer { feral_vbap_create($0.baseAddress, Int32($0.count), config.listener.c, 0) }
                 : nil
             filter = config.wallFilter(sampleRate: sampleRate)
+            zoneWeights = placed.map { sp in RoomRender.zoneWeights(sp.position, config) }
         }
 
         deinit { if let vbap { feral_vbap_destroy(vbap) } }
+
+        /// Per speaker (as outputs), its share of each shaping zone's tail: the two zones either side of
+        /// it by cosine and sine (so the shares' squares add to 1), tending to all four equally as it
+        /// rises overhead.
+        var zoneWeights: [[Double]]
+
+        /// Degrees from +y towards -x, as Listener.facing.
+        static func angle(_ p: Position, from l: Position) -> Double { atan2(-(p.x - l.x), p.y - l.y) * 180 / .pi }
+
+        static func wrap(_ d: Double) -> Double {
+            var x = d.truncatingRemainder(dividingBy: 360)
+            if x > 180 { x -= 360 } else if x <= -180 { x += 360 }
+            return x
+        }
+
+        /// A zone's direction: the listener's front, then every 90 degrees.
+        static func zoneAngle(_ z: Int, _ c: RoomConfig) -> Double { c.facing + 90 * Double(z) }
+
+        static func zoneWeights(_ p: Position, _ c: RoomConfig) -> [Double] {
+            let l = c.listener
+            let h = ((p.x - l.x) * (p.x - l.x) + (p.y - l.y) * (p.y - l.y)).squareRoot()
+            let up = abs(p.z - l.z)
+            let flat = h + up > 0 ? (h * h) / (h * h + up * up) : 0
+            let a = angle(p, from: l)
+            return (0..<Room.zones).map { z in
+                let d = wrap(a - zoneAngle(z, c)) * .pi / 180
+                let near = abs(d) < .pi / 2 - 1e-6 ? cos(d) * cos(d) : 0
+                return (flat * near + (1 - flat) / Double(Room.zones)).squareRoot()
+            }
+        }
+
+        /// A source's send into each zone (their squares add to the zone count, so the tail's power is
+        /// the one room's) and its extra delay in seconds.
+        func zoneSends(source p: Position, base: Double) -> [(gain: Double, delay: Double)] {
+            let late = config.late
+            let a = RoomRender.angle(p, from: config.listener)
+            var out = (0..<Room.zones).map { z -> (gain: Double, delay: Double) in
+                let c = cos(RoomRender.wrap(a - RoomRender.zoneAngle(z, config)) * .pi / 180)
+                let gain = pow(10, 12 * late.gainShape * c / 20)
+                let shape = late.delayShape
+                let mult = shape >= 0 ? 1 + 2 * shape * (1 - c) / 2 : 1 + 2 * -shape * (1 + c) / 2
+                return (gain, (mult - 1) * base)
+            }
+            let power = out.reduce(0) { $0 + $1.gain * $1.gain }
+            let k = (Double(Room.zones) / max(power, 1e-12)).squareRoot()
+            for z in out.indices { out[z].gain *= k }
+            return out
+        }
 
         /// Panning gains for a direction from the listener: VBAP over the room's speakers, or (when
         /// they cannot be triangulated) DBAP.
@@ -193,6 +244,7 @@ public final class SpatialRenderer {
         var params: [Int: OutputParams] = [:]
         for s in config.speakers { params[s.output - 1] = SpatialRenderer.outputParams(s, sampleRate: config.sampleRate) }
         outputParams = params
+        masterGain = config.masterGain
         sources = config.sources
         rooms = config.rooms.map { RoomRender($0, speakers: config.speakers, sampleRate: config.sampleRate) }
         speakerByOutput = Dictionary(config.speakers.map { ($0.output - 1, $0) }, uniquingKeysWith: { a, _ in a })
@@ -233,11 +285,12 @@ public final class SpatialRenderer {
 
     /// Replaces the rooms' settings (the same rooms, in the same order) and recomputes every source's
     /// reverb. A room keeps its panning unless its speakers or listener changed.
-    public func update(rooms configs: [RoomConfig]) {
+    public func update(rooms configs: [RoomConfig], master: Double? = nil) {
+        if let master { masterGain = master }
         guard configs.count == rooms.count else { return }
         for (k, c) in configs.enumerated() {
             let old = rooms[k]
-            if c.speakers == old.config.speakers && c.listener == old.config.listener {
+            if c.speakers == old.config.speakers && c.listener == old.config.listener && c.facing == old.config.facing {
                 old.config = c
                 old.filter = c.wallFilter(sampleRate: sampleRate)
             } else {
@@ -273,7 +326,11 @@ public final class SpatialRenderer {
                 }
             }
         }
-        for (o, p) in outputParams { state.setOutput(o, p) }
+        for (o, p) in outputParams {
+            var q = p
+            q.gain *= Float(masterGain)
+            state.setOutput(o, q)
+        }
         let inputs = config.inputs
         for source in sources where source.input >= 1 && source.input <= inputs {
             let link = source.link.flatMap { $0 >= 1 && $0 <= inputs ? $0 - 1 : nil }
@@ -302,31 +359,79 @@ public final class SpatialRenderer {
         }
         // In 2 ms steps (rounded up), so a moving source doesn't keep the tail's pre-delay crossfading.
         latestDirect = latestDirect.map { ($0 / 0.002).rounded(.up) * 0.002 }
+        // Room mics' rooms are unitary, each mic on a line of its own (Poletti's all-pass, so the loop
+        // through the room and back into the mics gains decay without colouration); past
+        // FERAL_ROOM_LINES mics, lines are shared.
+        var micLines: [Int: Int] = [:]   // source index: line
+        var micRooms = Set<Int>()
+        var nextLine = [Int](repeating: 0, count: rooms.count)
+        for (i, rv) in reverbs.enumerated() where sources[i].roomMic == true {
+            guard let rv, rv.send != 0, rooms.indices.contains(rv.room) else { continue }
+            micRooms.insert(rv.room)
+            micLines[i] = nextLine[rv.room] % Int(FERAL_ROOM_LINES)
+            nextLine[rv.room] += 1
+        }
+        // A show room runs as Room.zones core rooms (its shaping zones round the listener, each
+        // decorrelated, each played mostly on the speakers in its direction), so a source's tail can
+        // gather towards it or away from it. A room that room mics feed runs as one, unitary.
         for (k, room) in rooms.enumerated() {
             let r = room.config
             let on = r.on && !room.outputs.isEmpty
-            var p = RoomParams(sampleRate: sampleRate)
-            p.on = on
-            p.decay = (r.decayS * r.lowDecay, r.decayS, r.decayS * r.highDecay)
-            p.predelay = min(r.predelayMS / 1000 + latestDirect[k], Double(FERAL_ROOM_MAX_PREDELAY)) * sampleRate
-            p.lineLength = min(max(r.meanFreeTime(speedOfSound: c), Double(FERAL_ROOM_MIN_LINE)), Double(FERAL_ROOM_MAX_LINE)) * sampleRate
-            p.diffusion = r.diffusion
-            p.modulation = r.modulation
-            state.setRoom(k, p)
-            guard on else { continue }
-            // Every speaker gets every line, each with its own signs, at a level that keeps the
-            // tail's total power the same however many speakers play it.
-            let level = Float(pow(10, r.levelDB / 20) / Double(room.outputs.count).squareRoot())
-            for (i, o) in room.outputs.enumerated() {
-                for line in 0..<Int(FERAL_ROOM_LINES) {
-                    state.addRoomOutput(room: k, line: line, output: o, gain: ImageSources.tailSign(speaker: i, line: line) ? -level : level)
+            let zones = micRooms.contains(k) ? 1 : Room.zones
+            for z in 0..<Room.zones {
+                let core = k * Room.zones + z
+                var p = RoomParams(sampleRate: sampleRate)
+                p.on = on && z < zones
+                p.unitary = micRooms.contains(k)
+                p.decay = (r.decayS * r.lowDecay, r.decayS, r.decayS * r.highDecay)
+                let onset = r.late.onset(meanFreeTime: r.meanFreeTime(speedOfSound: c)) / 1000
+                p.onset = onset * sampleRate
+                p.predelay = min(r.predelayMS / 1000 + latestDirect[k], Double(FERAL_ROOM_MAX_PREDELAY) - onset) * sampleRate
+                p.lineLength = min(max(r.meanFreeTime(speedOfSound: c), Double(FERAL_ROOM_MIN_LINE)), Double(FERAL_ROOM_MAX_LINE)) * sampleRate
+                p.diffusion = r.diffusion
+                p.modulation = r.modulation
+                p.hpfHz = r.late.hpfHz
+                p.lpfHz = r.late.lpfHz
+                p.seed = z
+                state.setRoom(core, p)
+                guard p.on else { continue }
+                // Every speaker gets every line, each with its own signs, at a level that keeps the
+                // tail's total power the same however many speakers play it (its zone's share of it).
+                // The Reverb fader is here, except where room mics feed the room: there it is on the
+                // ordinary sources' sends, so the mics' loop stays where it is.
+                let fader = micRooms.contains(k) ? 1 : r.reverbGain
+                let level = pow(10, r.levelDB / 20) / Double(room.outputs.count).squareRoot() * fader
+                for (i, o) in room.outputs.enumerated() {
+                    let share = zones == 1 ? 1 : room.zoneWeights[i][z]
+                    let g = Float(level * share)
+                    guard share > 1e-4 else { continue }
+                    for line in 0..<Int(FERAL_ROOM_LINES) {
+                        state.addRoomOutput(room: core, line: line, output: o, gain: ImageSources.tailSign(speaker: i, line: line) ? -g : g)
+                    }
                 }
             }
         }
         for (i, source) in sources.enumerated() {
             guard let rv = reverbs[i], source.input >= 1, source.input <= config.inputs else { continue }
             let input = source.input - 1
-            if rv.send != 0 { state.addRoomSend(input: input, room: rv.room, gain: rv.send) }
+            if rv.send != 0 {
+                let room = rooms[rv.room]
+                if let line = micLines[i] {
+                    state.addRoomSend(input: input, room: rv.room * Room.zones, gain: rv.send)
+                    state.setRoomSendLine(input: input, room: rv.room * Room.zones, line: line)
+                } else if micRooms.contains(rv.room) {
+                    state.addRoomSend(input: input, room: rv.room * Room.zones, gain: rv.send * Float(room.config.reverbGain))
+                } else {
+                    // Delay shaping's unit: the room's pre-delay and its mean free time.
+                    let r = room.config
+                    let base = r.predelayMS / 1000 + r.meanFreeTime(speedOfSound: c)
+                    for (z, zs) in room.zoneSends(source: source.position, base: base).enumerated() {
+                        let core = rv.room * Room.zones + z
+                        state.addRoomSend(input: input, room: core, gain: rv.send * Float(zs.gain))
+                        if zs.delay > 0 { state.setRoomSendDelay(input: input, room: core, samples: zs.delay * sampleRate) }
+                    }
+                }
+            }
             guard !rv.reflections.isEmpty else { continue }
             state.setReflections(input: input, delays: rv.reflections.map { $0.delay * sampleRate },
                                  gains: rv.reflections.map(\.gain), filter: rooms[rv.room].filter)
@@ -353,7 +458,7 @@ public final class SpatialRenderer {
         let arrival = taps[index].map { $0.delay + lag(output: $0.output, listener: r.listener) }.min() ?? 0
         var result = SourceReverbTaps(room: rv.room, send: Float(pow(10, rv.sendDB / 20)), direct: arrival, reflections: [])
         guard let earlyDB = rv.earlyDB else { return result }
-        let level = pow(10, (earlyDB + r.earlyDB) / 20)
+        let level = pow(10, (earlyDB + r.earlyDB) / 20) * r.reverbGain
         let found = ImageSources.reflections(source: source.position, listener: r.listener, low: r.low, high: r.high,
                                              absorption: r.absorption, speedOfSound: feral_speed_of_sound(config.airTemperatureC))
         for f in found {
@@ -378,7 +483,17 @@ public final class SpatialRenderer {
 
     private func computeTaps(source index: Int) -> [Tap] {
         let source = sources[index]
-        if source.mute || source.roomMic == true { return [] }
+        if source.mute { return [] }
+        if source.roomMic == true {
+            // A room mic plays on the speakers only through its Early Matrix: each crosspoint a gain
+            // (with the mic's own, held at roomMicMaxSendDB like its room send) and a delay, no reverb.
+            return (source.early ?? []).compactMap { e -> Tap? in
+                guard e.output >= 1, e.output <= config.outputs else { return nil }
+                let db = min(source.gainDB + e.gainDB, config.roomMicMaxSendDB)
+                return Tap(output: e.output - 1, group: "Early", delayed: true, gain: Float(pow(10, db / 20)),
+                           delay: max(0, e.delayMS) / 1000)
+            }
+        }
         let p = source.position.c
         let sourceGain = pow(10, source.gainDB / 20)
         var result: [Tap] = []

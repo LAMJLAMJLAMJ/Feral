@@ -99,6 +99,9 @@ public struct Source: Codable, Equatable, Identifiable {
     /// reflections and no distance modelling. Its position is where the mic hangs (the virtual
     /// venue hears the room from there).
     public var roomMic: Bool
+    /// A room mic's Early Matrix row: its crosspoints straight to speakers, each with a gain and a
+    /// delay and no reverb (L-ISA Ambiance's early layer). Empty for other sources.
+    public var early: [EarlyPath] = []
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, input: Int, position: Position, gainDB: Double = 0,
                 mute: Bool = false, width: Double = 0, colour: String? = nil, sends: [GroupSend] = [], lfeDB: Double? = nil,
@@ -113,7 +116,7 @@ public struct Source: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, input, position, gainDB, mute, width, colour, sends, lfeDB, eq, compressor, trimDB, invert, delayMS,
-             distance, reverb, gate, roomMic
+             distance, reverb, gate, roomMic, early
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,6 +141,7 @@ public struct Source: Codable, Equatable, Identifiable {
         reverb = try c.decodeIfPresent(SourceReverb.self, forKey: .reverb)
         gate = try c.decodeIfPresent(SourceGate.self, forKey: .gate)
         roomMic = try c.decodeIfPresent(Bool.self, forKey: .roomMic) ?? false
+        early = try c.decodeIfPresent([EarlyPath].self, forKey: .early) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -163,10 +167,36 @@ public struct Source: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(gate, forKey: .gate)
         // Left out when off, so shows without room mics stay as they were.
         if roomMic { try c.encode(roomMic, forKey: .roomMic) }
+        if !early.isEmpty { try c.encode(early, forKey: .early) }
     }
 
     /// "12 Vox" or "12".
     public var label: String { name.map { "\(number) \($0)" } ?? "\(number)" }
+}
+
+/// One Early Matrix crosspoint: a room mic straight to a speaker, at a gain and a delay.
+public struct EarlyPath: Codable, Equatable, Hashable {
+    public var speaker: UUID
+    public var gainDB: Double
+    public var delayMS: Double
+    public var mute: Bool
+
+    public init(speaker: UUID, gainDB: Double = 0, delayMS: Double = 0, mute: Bool = false) {
+        self.speaker = speaker; self.gainDB = gainDB; self.delayMS = delayMS; self.mute = mute
+    }
+
+    enum CodingKeys: String, CodingKey { case speaker, gainDB, delayMS, mute }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        speaker = try c.decode(UUID.self, forKey: .speaker)
+        gainDB = try c.decodeIfPresent(Double.self, forKey: .gainDB) ?? 0
+        delayMS = try c.decodeIfPresent(Double.self, forKey: .delayMS) ?? 0
+        mute = try c.decodeIfPresent(Bool.self, forKey: .mute) ?? false
+    }
+
+    /// The longest crosspoint delay, in milliseconds.
+    public static let maxDelayMS = 500.0
 }
 
 /// A speaker and its system layer: alignment delay, EQ, trim, polarity, limiter and mute.
@@ -461,14 +491,16 @@ public struct Snapshot: Codable, Equatable, Identifiable {
     public var sources: [SourceUpdate]
     /// The rooms' sound, when it stores rooms (empty: a recall leaves the rooms as they are).
     public var rooms: [RoomValues]
+    /// The Master and Reverb faders, stored with the rooms (none: a recall leaves them as they are).
+    public var mix: Mix?
 
     public init(id: UUID = UUID(), number: Int, name: String, fadeSeconds: Double = 0, curve: FadeCurve = .linear,
-                sources: [SourceUpdate] = [], rooms: [RoomValues] = []) {
+                sources: [SourceUpdate] = [], rooms: [RoomValues] = [], mix: Mix? = nil) {
         self.id = id; self.number = number; self.name = name; self.fadeSeconds = fadeSeconds
-        self.curve = curve; self.sources = sources; self.rooms = rooms
+        self.curve = curve; self.sources = sources; self.rooms = rooms; self.mix = mix
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, fadeSeconds, curve, sources, rooms }
+    enum CodingKeys: String, CodingKey { case id, number, name, fadeSeconds, curve, sources, rooms, mix }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -479,6 +511,7 @@ public struct Snapshot: Codable, Equatable, Identifiable {
         curve = try c.decodeIfPresent(FadeCurve.self, forKey: .curve) ?? .linear
         sources = try c.decodeIfPresent([SourceUpdate].self, forKey: .sources) ?? []
         rooms = try c.decodeIfPresent([RoomValues].self, forKey: .rooms) ?? []
+        mix = try c.decodeIfPresent(Mix.self, forKey: .mix)
     }
 
     /// "3 Act 1 open".
@@ -572,6 +605,10 @@ public struct Show: Codable, Equatable {
     public var rooms: [Room]
     /// Motion clips, their tempo and timecode triggers.
     public var motion: MotionSettings
+    /// Mutes every room mic's Early Matrix (left out of the file when off).
+    public var earlyMute: Bool? = nil
+    /// The Master and Reverb faders (left out of the file at their defaults).
+    public var mix: Mix? = nil
 
     public init(name: String, sources: [Source] = [], groups: [SpeakerGroup] = [], snapshots: [Snapshot] = [],
                 cues: [Cue] = [], control: ControlSettings = ControlSettings(), rooms: [Room] = [],
@@ -584,7 +621,7 @@ public struct Show: Codable, Equatable {
         sourceGroups = []
     }
 
-    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms, motion }
+    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms, motion, earlyMute, mix }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -601,6 +638,8 @@ public struct Show: Codable, Equatable {
         control = try c.decodeIfPresent(ControlSettings.self, forKey: .control) ?? ControlSettings()
         rooms = try c.decodeIfPresent([Room].self, forKey: .rooms) ?? []
         motion = try c.decodeIfPresent(MotionSettings.self, forKey: .motion) ?? MotionSettings()
+        earlyMute = try c.decodeIfPresent(Bool.self, forKey: .earlyMute)
+        mix = try c.decodeIfPresent(Mix.self, forKey: .mix)
         // Migrations from older schemas go here, oldest first.
         schema = showSchema
     }

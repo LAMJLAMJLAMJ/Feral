@@ -292,6 +292,9 @@ public struct SourceConfig: Codable, Equatable {
     public var reverb: SourceReverbConfig? = nil
     /// A room microphone: played only into its room's tail, never on the speakers (see Source.roomMic).
     public var roomMic: Bool?
+    /// A room mic's Early Matrix: its crosspoints to speakers, each a gain and delay with no reverb
+    /// (set from the show; not in engine.json). Muted ones are left out.
+    public var early: [EarlyTapConfig]? = nil
 
     public init(input: Int, name: String? = nil, position: Position, gainDB: Double = 0, mute: Bool = false,
                 width: Double = 0, groups: [String: Double]? = nil, lfeDB: Double? = nil,
@@ -336,6 +339,18 @@ public struct SourceConfig: Codable, Equatable {
 
     /// "Vox (input 1)" or "input 1".
     public var label: String { name.map { "\($0) (input \(input))" } ?? "input \(input)" }
+}
+
+/// One Early Matrix crosspoint as the renderer takes it: a room mic straight to a speaker.
+public struct EarlyTapConfig: Codable, Equatable {
+    /// Engine output, from 1.
+    public var output: Int
+    public var gainDB: Double
+    public var delayMS: Double
+
+    public init(output: Int, gainDB: Double, delayMS: Double) {
+        self.output = output; self.gainDB = gainDB; self.delayMS = delayMS
+    }
 }
 
 /// Moves one source by itself, to hear the renderers' glides and crossfades with nothing but the
