@@ -117,8 +117,12 @@ final class RoomTests: XCTestCase {
         let outs = Set(rv.reflections.flatMap { $0.outputs.map(\.output) })
         XCTAssertTrue(outs.isSubset(of: Set(0..<8)), "reflections play on the room's speakers, not the sub")
         let state0 = renderer.makeState()
-        // The direct sound (VBAP: up to 2 speakers in 2D), 16 lines on 8 speakers, the reflections' pans.
-        XCTAssertEqual(state0.tapCount, renderer.allTaps[0].count + 16 * 8 + rv.reflections.reduce(0) { $0 + $1.outputs.count })
+        // The direct sound (VBAP: up to 2 speakers in 2D), the reflections' pans, and 16 lines on each
+        // of the 8 speakers from each shaping zone that plays on it (raised speakers take a share of all four).
+        let tail = state0.tapCount - renderer.allTaps[0].count - rv.reflections.reduce(0) { $0 + $1.outputs.count }
+        XCTAssertEqual(tail % 16, 0)
+        XCTAssertGreaterThanOrEqual(tail, 16 * 8)
+        XCTAssertLessThanOrEqual(tail, 16 * 8 * Room.zones)
 
         // Moving the source moves its reflections; muting the room takes it all away.
         renderer.move(source: 0, to: Position(4, 4, 1.6))

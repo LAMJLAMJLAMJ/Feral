@@ -17,11 +17,37 @@ public struct RoomValues: Codable, Equatable {
     public var absorption: Double
     public var diffusion: Double
     public var modulation: Double
+    public var late: LateSettings
+
+    enum CodingKeys: String, CodingKey {
+        case id, mute, width, depth, height, decayS, lowDecay, highDecay, predelayMS, levelDB, earlyDB, absorption, diffusion,
+             modulation, late
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        mute = try c.decode(Bool.self, forKey: .mute)
+        width = try c.decode(Double.self, forKey: .width)
+        depth = try c.decode(Double.self, forKey: .depth)
+        height = try c.decode(Double.self, forKey: .height)
+        decayS = try c.decode(Double.self, forKey: .decayS)
+        lowDecay = try c.decode(Double.self, forKey: .lowDecay)
+        highDecay = try c.decode(Double.self, forKey: .highDecay)
+        predelayMS = try c.decode(Double.self, forKey: .predelayMS)
+        levelDB = try c.decode(Double.self, forKey: .levelDB)
+        earlyDB = try c.decode(Double.self, forKey: .earlyDB)
+        absorption = try c.decode(Double.self, forKey: .absorption)
+        diffusion = try c.decode(Double.self, forKey: .diffusion)
+        modulation = try c.decode(Double.self, forKey: .modulation)
+        late = try c.decodeIfPresent(LateSettings.self, forKey: .late) ?? LateSettings()
+    }
 
     public init(_ r: Room) {
         id = r.id; mute = r.mute; width = r.width; depth = r.depth; height = r.height
         decayS = r.decayS; lowDecay = r.lowDecay; highDecay = r.highDecay; predelayMS = r.predelayMS
         levelDB = r.levelDB; earlyDB = r.earlyDB; absorption = r.absorption; diffusion = r.diffusion; modulation = r.modulation
+        late = r.late
     }
 
     /// `room` with these values (its name, colour, place and speakers kept).
@@ -30,6 +56,7 @@ public struct RoomValues: Codable, Equatable {
         r.mute = mute; r.width = width; r.depth = depth; r.height = height
         r.decayS = decayS; r.lowDecay = lowDecay; r.highDecay = highDecay; r.predelayMS = predelayMS
         r.levelDB = levelDB; r.earlyDB = earlyDB; r.absorption = absorption; r.diffusion = diffusion; r.modulation = modulation
+        r.late = late
         return r
     }
 
@@ -48,6 +75,7 @@ public struct RoomValues: Codable, Equatable {
         v.levelDB = lerp(levelDB, b.levelDB); v.earlyDB = lerp(earlyDB, b.earlyDB)
         v.absorption = lerp(absorption, b.absorption); v.diffusion = lerp(diffusion, b.diffusion)
         v.modulation = lerp(modulation, b.modulation)
+        v.late = late.fading(to: b.late, at: t)
         return v
     }
 }

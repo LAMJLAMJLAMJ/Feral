@@ -9,8 +9,10 @@ BIN="$(swift build -c release --show-bin-path)/Feral"
 APP="build/Feral.app"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Feral"
+# The icon (L's drawing, assets/AppIcon-source.jpg, on a white tile at every size in assets/AppIcon.iconset).
+iconutil -c icns assets/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -21,6 +23,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key><string>Feral</string>
     <key>CFBundleIdentifier</key><string>local.feral.app</string>
     <key>CFBundleExecutable</key><string>Feral</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.3</string>
     <key>CFBundleVersion</key><string>$(git rev-list --count HEAD 2>/dev/null || echo 1)</string>

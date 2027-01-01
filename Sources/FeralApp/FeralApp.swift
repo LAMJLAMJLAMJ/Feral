@@ -23,6 +23,7 @@ struct FeralApp: App {
                 OpenSendsButton()
                 OpenMotionButton()
                 OpenTapsButton()
+                OpenAcousticsButton()
             }
             CommandMenu("Engine") {
                 EngineMenu(service: model.service)
@@ -51,6 +52,10 @@ struct FeralApp: App {
             TapsView(model: model)
         }
         .defaultSize(width: 640, height: 520)
+        Window("Active Acoustics", id: "acoustics") {
+            AcousticsView(model: model)
+        }
+        .defaultSize(width: 980, height: 600)
         Window("Patch", id: "patch") {
             PatchView(model: model, meters: model.meters)
         }

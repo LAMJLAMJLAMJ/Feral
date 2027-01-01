@@ -13,6 +13,7 @@ import Foundation
 //   /feral/snapshot/{n}/recall [SECONDS]    recall snapshot n (over its own time, or SECONDS)
 //   /feral/snapshot/store [NAME]            store every source as a new snapshot
 //   /feral/save                             save the show
+//   /feral/master DB, /master/mute 0|1      the Master fader; also /reverb DB, /reverb/mute 0|1
 //   /feral/source/{n}/xyz X Y Z             move a source (metres, venue frame); also /xy X Y and /x, /y, /z
 //   /feral/source/{n}/gain DB               also /mute 0|1, /width DEGREES, /lfe DB (or "off")
 //   /feral/source/{n}/send/{group} DB       a send level, group by number or name
@@ -22,7 +23,10 @@ import Foundation
 //   /feral/room/{r}/decay SECONDS           a room's mid decay; also /level DB, /early DB,
 //                                           /predelay MS, /mute 0|1, /absorption 0-1,
 //                                           /lowdecay X, /highdecay X (multiples of the mid decay),
-//                                           /size W D H (metres), /preset NAME
+//                                           /size W D H (metres), /preset NAME, the late layer's
+//                                           /close DB, /far DB, /linearity 0-1, /fadein 0|1,
+//                                           /onset MS|auto, /hpf HZ, /lpf HZ (0 off),
+//                                           /gainshape -1..1, /delayshape -1..1
 //   /feral/motion/play, /pause, /resume, /stop   the motion clock (play, pause), every paused clip
 //                                           (resume), every clip (stop)
 //   /feral/motion/scene/{row}/play ["now"]  also /resume, /pause, /stop: a scene (row, by number or name)
@@ -118,6 +122,19 @@ public struct ControlMapper {
             return try source(p, m)
         case ("room", 3):
             return try room(p, m)
+        case ("master", 1), ("master", 2), ("reverb", 1), ("reverb", 2):
+            try count(args, 1, m)
+            var mix = state.mix
+            let v = try num(args[0], m)
+            let master = p[0] == "master"
+            if p.count == 2 {
+                guard p[1] == "mute" else { throw OSCError("no Feral command \(m.address)") }
+                if master { mix.masterMute = v != 0 } else { mix.reverbMute = v != 0 }
+            } else {
+                let db = min(max(v, Mix.range.lowerBound), Mix.range.upperBound)
+                if master { mix.masterDB = db } else { mix.reverbDB = db }
+            }
+            return [.apply(.setMix(mix: mix))]
         case ("motion", 2...):
             return try motion(p, m)
         default:
@@ -208,6 +225,17 @@ public struct ControlMapper {
         case "absorption": try count(a, 1, m); r.absorption = try num(a[0], m)
         case "lowdecay": try count(a, 1, m); r.lowDecay = try num(a[0], m)
         case "highdecay": try count(a, 1, m); r.highDecay = try num(a[0], m)
+        case "close": try count(a, 1, m); r.late.closeDB = try num(a[0], m); r.late.distance = true
+        case "far": try count(a, 1, m); r.late.farDB = try num(a[0], m); r.late.distance = true
+        case "linearity": try count(a, 1, m); r.late.linearity = try num(a[0], m)
+        case "fadein": try count(a, 1, m); r.late.fadeIn = try num(a[0], m) != 0
+        case "onset":
+            try count(a, 1, m)
+            if a[0].text?.lowercased() == "auto" { r.late.onsetAuto = true } else { r.late.onsetAuto = false; r.late.onsetMS = try num(a[0], m) }
+        case "hpf": try count(a, 1, m); r.late.hpfHz = try num(a[0], m)
+        case "lpf": try count(a, 1, m); r.late.lpfHz = try num(a[0], m)
+        case "gainshape": try count(a, 1, m); r.late.gainShape = try num(a[0], m)
+        case "delayshape": try count(a, 1, m); r.late.delayShape = try num(a[0], m)
         case "size" where a.count == 1:
             // One value: the perceptual size, 0 to 100.
             r = r.with(.size, try num(a[0], m))

@@ -329,7 +329,9 @@ void feral_core_read_band_reduction(feral_core *core, float *reduction_db, int i
 // crossfading like a delay tap), each panned to outputs by its own taps. The direct sound is never
 // delayed by any of this; the reverb is added to the outputs before their processing.
 
-#define FERAL_MAX_ROOMS 4
+// Core rooms: a show room runs as up to FERAL_ROOM_ZONES of them (its shaping zones).
+#define FERAL_MAX_ROOMS 16
+#define FERAL_ROOM_ZONES 4
 #define FERAL_ROOM_LINES 16
 #define FERAL_MAX_REFLECTIONS 16
 /// The longest pre-delay, in seconds.
@@ -358,6 +360,25 @@ typedef struct feral_room_params {
     float diffusion;
     /// 0 to 1: how much the line lengths wander (slowly), which smooths the tail's colour.
     float modulation;
+    /// Non-zero makes the room unitary, for active acoustics (Poletti 1995): the network becomes a
+    /// multichannel all-pass, (g I + C D)(I + g C D)^-1, whose power gain is 1 at every frequency, so
+    /// a room fed by room mics lengthens the loop's decay without adding colouration or feedback risk.
+    /// Inputs sent to a line (feral_state_set_room_send_line) take the all-pass whole, its
+    /// instantaneous part included; the summed sends hear only its reverberant part, at the level a
+    /// normal room gives them. The decay bands other than the middle one shape the tail as before,
+    /// which bends the all-pass property a little where they differ from it.
+    int unitary;
+    /// Samples over which the tail builds up (0: it starts at once): the summed sends reach the lines
+    /// through eight taps spread over this time, rising in level. Pre-delay plus onset is at most
+    /// FERAL_ROOM_MAX_PREDELAY. Lines fed straight (room mics) are not affected.
+    float onset;
+    /// The tail's high-pass and low-pass cutoffs in Hz (12 dB per octave each, on the lines' outputs;
+    /// 0 is off). These shape what the room plays, room mics' lines included.
+    float hpf;
+    float lpf;
+    /// Varies the input signs, line lengths and wander, so rooms with the same settings (a room's
+    /// shaping zones) are decorrelated. 0 is the original pattern.
+    int seed;
 } feral_room_params;
 
 /// A room with a 2 s decay at the given rate, 20 ms lines, 177 Hz and 5657 Hz crossovers, no
@@ -370,6 +391,16 @@ int feral_state_set_room(feral_state *state, int room, const feral_room_params *
 /// Sends an input to a room at a linear gain (adding to any send already there). Sends change over
 /// one buffer. Returns 0, or -1 when out of range.
 int feral_state_add_room_send(feral_state *state, int input, int room, float gain);
+
+/// Delays an input's send into a room by this many samples (0 to 1 s; it glides when it changes).
+/// Not for sends straight into a line. Returns 0, or -1 when out of range.
+int feral_state_set_room_send_delay(feral_state *state, int input, int room, float samples);
+
+/// Sends an input's room send (feral_state_add_room_send) straight into one of the room's lines
+/// (from 0 to FERAL_ROOM_LINES - 1) instead of the summed input: no pre-delay, no diffusers. For room
+/// mics in a unitary room, one line each. -1 puts it back in the sum. Returns 0, or -1 when out of
+/// range.
+int feral_state_set_room_send_line(feral_state *state, int input, int room, int line);
 
 /// A tap from one of a room's lines (from 0 to FERAL_ROOM_LINES - 1) to an output. Returns 0, or
 /// -1 when out of range.

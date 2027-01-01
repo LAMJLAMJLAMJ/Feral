@@ -54,6 +54,10 @@ public enum Command: Codable, Equatable {
     case setMotionTransport(tempo: MotionTempo, scenes: [MotionScene], timecodeTriggers: [TimecodeTrigger])
     /// Changes rooms' sound (a snapshot recall's fade); rooms that no longer exist are skipped.
     case updateRooms(updates: [RoomValues])
+    /// Mutes or unmutes every room mic's Early Matrix (the matrix's global mute).
+    case setEarlyMute(mute: Bool)
+    /// Sets the Master and Reverb faders and their mutes.
+    case setMix(mix: Mix)
 
     /// The sources whose values the command sets directly, so a fade running on them stops.
     public var touchedSources: [UUID] {
@@ -66,6 +70,9 @@ public enum Command: Codable, Equatable {
     }
 
     /// The rooms whose settings the command sets directly, so a fade running on them stops.
+    /// Whether the command sets the Master and Reverb faders (so a fade running on them stops).
+    public var touchesMix: Bool { if case .setMix = self { return true }; return false }
+
     public var touchedRooms: [UUID] {
         switch self {
         case .setRoom(let room): return [room.id]
@@ -416,6 +423,16 @@ public struct ShowState: Equatable {
             try checkMotion(m)
             show.motion = m
             return .none
+        case .setEarlyMute(let mute):
+            show.earlyMute = mute ? true : nil
+            return .sources(show.sources.filter { $0.roomMic && !$0.early.isEmpty }.map(\.id))
+
+        case .setMix(let mix):
+            try mix.check()
+            let old = show.mix ?? Mix()
+            show.mix = mix == Mix() ? nil : mix
+            return old == mix ? .none : .rooms
+
         case .updateRooms(let updates):
             var changed = false
             for u in updates {
@@ -471,6 +488,18 @@ public struct ShowState: Equatable {
             try r.check("source \(s.label)")
             if let id = r.room, room(id) == nil { throw ConfigError("source \(s.label) plays into room \(id), which does not exist") }
         }
+        guard s.early.isEmpty || s.roomMic else { throw ConfigError("source \(s.label): only a room mic has an Early Matrix") }
+        guard Set(s.early.map(\.speaker)).count == s.early.count else {
+            throw ConfigError("source \(s.label): the Early Matrix has two crosspoints to one speaker")
+        }
+        for e in s.early {
+            guard e.gainDB.isFinite, (-80...12).contains(e.gainDB) else {
+                throw ConfigError("source \(s.label): Early Matrix gains must be from -80 to 12 dB")
+            }
+            guard e.delayMS.isFinite, (0...EarlyPath.maxDelayMS).contains(e.delayMS) else {
+                throw ConfigError("source \(s.label): Early Matrix delays must be from 0 to \(Int(EarlyPath.maxDelayMS)) ms")
+            }
+        }
     }
 
     /// Checks ids and references. Rendering checks (inputs and outputs in range, VBAP layouts) are
@@ -502,6 +531,7 @@ public struct ShowState: Equatable {
         for s in show.sources { try checkValues(s) }
         for s in system.lfeSpeakers where speaker(s) == nil { throw ConfigError("the LFE speakers list \(s), which does not exist") }
         try show.control.check()
+        try show.mix?.check()
         try checkMotion(show.motion)
     }
 
@@ -521,6 +551,9 @@ public struct ShowState: Equatable {
         if !snapshot.rooms.isEmpty { f.insert(.rooms) }
         return f
     }
+
+    /// The Master and Reverb faders as they are now.
+    public var mix: Mix { show.mix ?? Mix() }
 
     /// Every room's sound as it is now, for a snapshot.
     public var roomValues: [RoomValues] { show.rooms.map(RoomValues.init) }
@@ -604,6 +637,7 @@ public struct ShowState: Equatable {
             return SourceUpdate(id: stored.id, values: v)
         }
         s.rooms = snapshot.rooms.compactMap { stored in show.rooms.first { $0.id == stored.id }.map(RoomValues.init) }
+        if snapshot.mix != nil { s.mix = mix }
         return s
     }
 
@@ -612,6 +646,7 @@ public struct ShowState: Equatable {
         var s = snapshot
         if field == .rooms {
             s.rooms = on ? roomValues : []
+            s.mix = on ? mix : nil
             return s
         }
         s.sources = s.sources.map { stored in
@@ -634,7 +669,8 @@ public struct ShowState: Equatable {
         }
         let rooms = c.rooms.map(Set.init)
         return Snapshot(id: c.id, number: c.number, name: c.name, fadeSeconds: c.fadeSeconds, curve: c.curve, sources: stored,
-                        rooms: fields.contains(.rooms) ? roomValues.filter { rooms?.contains($0.id) ?? true } : [])
+                        rooms: fields.contains(.rooms) ? roomValues.filter { rooms?.contains($0.id) ?? true } : [],
+                        mix: fields.contains(.rooms) ? mix : nil)
     }
 
     // MARK: To and from the renderer's settings
@@ -691,7 +727,10 @@ public struct ShowState: Equatable {
         if let r = s.reverb, let id = r.room, let k = show.rooms.firstIndex(where: { $0.id == id }) {
             let base = groups.reduce(s.gainDB) { $0 + $1.gainDB }
             let distanceDB = s.distance?.levelDB(at: d) ?? 0
-            c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB + distanceDB / 2,
+            // The room's Close / Far curve, when it is on, in place of half the distance modelling.
+            let late = show.rooms[k].late
+            let tailDB: Double? = late.distance ? late.levelDB(at: d, far: lateFar(show.rooms[k])) : distanceDB / 2
+            c.reverb = SourceReverbConfig(room: k, sendDB: tailDB.map { base + r.sendDB + $0 } ?? -200,
                                           earlyDB: r.early ? base + r.earlyDB + distanceDB : nil)
         }
         return c
@@ -708,10 +747,27 @@ public struct ShowState: Equatable {
                              invert: s.invert, delayMS: s.delayMS, link: stereoPartner(of: s.id).flatMap { source($0)?.input })
         c.roomMic = true
         c.gate = s.gate
+        if show.earlyMute != true {
+            let early = s.early.compactMap { e -> EarlyTapConfig? in
+                guard !e.mute, let sp = speaker(e.speaker) else { return nil }
+                return EarlyTapConfig(output: sp.output, gainDB: e.gainDB, delayMS: e.delayMS)
+            }
+            if !early.isEmpty { c.early = early }
+        }
         if let r = s.reverb, let id = r.room, let k = show.rooms.firstIndex(where: { $0.id == id }) {
             c.reverb = SourceReverbConfig(room: k, sendDB: base + r.sendDB, earlyDB: nil)
         }
         return c
+    }
+
+    /// A room's "far" (100 %) distance for its Close / Far curve: its own, or its farthest speaker from
+    /// the listener (at least 1 m).
+    public func lateFar(_ r: Room) -> Double {
+        if let f = r.late.farM { return f }
+        let l = system.listener.position
+        let lfe = Set(system.lfeSpeakers)
+        let ids = r.useSpeakerSubset ? r.speakers : system.speakers.filter { !lfe.contains($0.id) }.map(\.id)
+        return max(1, ids.compactMap { speaker($0)?.position.distance(to: l) }.max() ?? 10)
     }
 
     /// The rooms as the renderer takes them: in the show's order (a source's room is its index), each
@@ -722,12 +778,17 @@ public struct ShowState: Equatable {
         return show.rooms.map { r in
             let centre = r.centre ?? Position(listener.x, listener.y, 0)
             let outputs = r.useSpeakerSubset ? r.speakers.compactMap { speaker($0)?.output } : all
-            return RoomConfig(name: r.name, on: !r.mute,
+            let config = RoomConfig(name: r.name, on: !r.mute,
                               low: Position(centre.x - r.width / 2, centre.y - r.depth / 2, centre.z),
                               high: Position(centre.x + r.width / 2, centre.y + r.depth / 2, centre.z + r.height),
                               decayS: r.decayS, lowDecay: r.lowDecay, highDecay: r.highDecay, predelayMS: r.predelayMS,
                               levelDB: r.levelDB, earlyDB: r.earlyDB, absorption: r.absorption, diffusion: r.diffusion,
                               modulation: r.modulation, speakers: outputs.sorted(), listener: listener)
+            var c = config
+            c.late = r.late
+            c.reverbGain = mix.reverbGain
+            c.facing = system.listener.facing
+            return c
         }
     }
 
@@ -735,6 +796,7 @@ public struct ShowState: Equatable {
     /// Sources keep the show's order, so source i here is show.sources[i].
     public func engineConfig(base: EngineConfig) -> EngineConfig {
         var c = base
+        c.masterGain = mix.masterGain
         var outputOf: [UUID: Int] = [:]
         for s in system.speakers { outputOf[s.id] = s.output }
         c.speakers = system.speakers.map { s in

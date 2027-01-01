@@ -84,6 +84,92 @@ struct ReverbSection: View {
 }
 
 /// A room: its size, decay, levels, walls and speakers.
+/// A room's late layer: level with distance (Close / Far), onset, filters and shaping.
+private struct LateSection: View {
+    let room: Room
+    let state: ShowState
+    let set: ((inout LateSettings) -> Void) -> Void
+
+    var body: some View {
+        let late = room.late
+        let micFed = state.show.sources.contains { $0.roomMic && $0.reverb?.room == room.id }
+        Section {
+            Toggle("Close / Far", isOn: Binding(get: { late.distance }, set: { on in set { $0.distance = on } }))
+                .help("Off: the tail drops by half the source's distance modelling. On: the tail follows this room's curve from Close (a source at the listener) to Far.")
+            if late.distance {
+                LabeledContent("Close") {
+                    LevelSlider(value: late.closeDB, range: -40...12, step: 0.5, unit: "dB") { v in set { $0.closeDB = v } }
+                }
+                LabeledContent("Far") {
+                    LevelSlider(value: late.farDB, range: -40...12, step: 0.5, unit: "dB") { v in set { $0.farDB = v } }
+                }
+                LabeledContent("Far distance") {
+                    HStack {
+                        Toggle("Auto", isOn: Binding(get: { late.farM == nil }, set: { on in
+                            set { $0.farM = on ? nil : state.lateFar(room) }
+                        }))
+                        if let f = late.farM {
+                            NumberField(title: "m", value: f) { v in set { $0.farM = min(max(v, 1), 500) } }.labelsHidden().frame(width: 60)
+                        } else {
+                            Text(String(format: "%.1f m", state.lateFar(room))).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .help("Where Far is reached (100 %). Auto: the room's farthest speaker from the listener.")
+                LabeledContent("Linearity") {
+                    LevelSlider(value: late.linearity, range: 0...1, step: 0.01, unit: "", format: { String(format: "%.2f", $0) }) { v in
+                        set { $0.linearity = v }
+                    }
+                }
+                .help("The curve from Close to Far: 0.5 is straight (in dB), lower changes most near the listener, higher most far away")
+                Toggle("Fade-in", isOn: Binding(get: { late.fadeIn }, set: { on in set { $0.fadeIn = on } }))
+                    .help("Dry at the listener: the tail fades in up to a quarter of the far distance, then follows the curve")
+            }
+            LabeledContent("Onset") {
+                HStack {
+                    Toggle("Auto", isOn: Binding(get: { late.onsetAuto }, set: { on in set { $0.onsetAuto = on } }))
+                    if late.onsetAuto {
+                        Text(String(format: "%.0f ms", late.onset(meanFreeTime: room.meanFreeTime))).foregroundStyle(.secondary)
+                    } else {
+                        LevelSlider(value: late.onsetMS, range: 0...400, step: 1, unit: "ms") { v in set { $0.onsetMS = v } }
+                    }
+                }
+            }
+            .help("How long the tail takes to build up after its pre-delay (0: at once). Auto follows the room's size. Room mics' lines are not affected.")
+            LabeledContent("High-pass") {
+                LevelSlider(value: late.hpfHz, range: 0...500, step: 5, unit: "", format: { $0 == 0 ? "off" : String(format: "%.0f Hz", $0) }) { v in
+                    set { $0.hpfHz = v }
+                }
+            }
+            .help("Takes the lows out of the tail, room mics' lines included (useful when the hall already has too much low end)")
+            LabeledContent("Low-pass") {
+                LevelSlider(value: late.lpfHz == 0 ? 20000 : late.lpfHz, range: 1000...20000, step: 100, unit: "",
+                            format: { $0 >= 20000 ? "off" : String(format: "%.0f Hz", $0) }) { v in set { $0.lpfHz = v >= 20000 ? 0 : v } }
+            }
+            .help("Takes the highs out of the tail, room mics' lines included")
+            LabeledContent("Gain shaping") {
+                LevelSlider(value: late.gainShape, range: -1...1, step: 0.01, unit: "", format: { String(format: "%+.2f", $0) }) { v in
+                    set { $0.gainShape = v }
+                }
+            }
+            .help("Above 0 the tail gathers round the source's direction (at 1: 12 dB up towards it, 12 dB down opposite); below 0 it moves away from the source, which helps intelligibility")
+            .disabled(micFed)
+            LabeledContent("Delay shaping") {
+                LevelSlider(value: late.delayShape, range: -1...1, step: 0.01, unit: "", format: { String(format: "%+.2f", $0) }) { v in
+                    set { $0.delayShape = v }
+                }
+            }
+            .help("Above 0 the tail arrives later away from the source (at 1: up to 3 times the room's pre-delay plus its mean free time, opposite it); below 0 later towards it")
+            .disabled(micFed)
+        } header: {
+            Text("Late")
+        } footer: {
+            Text(micFed ? "Room mics feed this room, so it runs as one unitary room: shaping is off while they do. Close / Far and Onset still apply to the ordinary sources, the filters to everything."
+                        : "For the ordinary sources' tail; the filters also shape room mics' lines.")
+        }
+    }
+}
+
 struct RoomInspector: View {
     @ObservedObject var model: EngineModel
     let state: ShowState
@@ -170,6 +256,7 @@ struct RoomInspector: View {
             } header: {
                 Text("Tail")
             }
+            LateSection(room: room, state: state) { change in set { change(&$0.late) } }
             Section {
                 LabeledContent("Width (m)") { NumberField(title: "m", value: room.width) { v in set { $0.width = v } }.labelsHidden() }
                 LabeledContent("Depth (m)") { NumberField(title: "m", value: room.depth) { v in set { $0.depth = v } }.labelsHidden() }

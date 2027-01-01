@@ -153,18 +153,23 @@ public struct EngineStatus: Codable, Equatable {
     /// or why it is off.
     public var monitor: MonitorSettings?
     public var monitorInfo: String
+    /// The room mics and their loop (Active Acoustics window); nil when the show has none.
+    public var acoustics: ActiveAcousticsReport?
 
     public init(version: String, showPath: String, unsaved: Int = 0, currentCue: UUID? = nil, nextCue: UUID? = nil,
                 fading: [UUID] = [], audio: String = "", owners: [UUID: PositionOwner] = [:], osc: String = "", midi: String = "",
-                oscPort: Int? = nil, solo: [UUID] = [], pfl: [UUID] = [], monitor: MonitorSettings? = nil, monitorInfo: String = "") {
+                oscPort: Int? = nil, solo: [UUID] = [], pfl: [UUID] = [], monitor: MonitorSettings? = nil, monitorInfo: String = "",
+                acoustics: ActiveAcousticsReport? = nil) {
         self.version = version; self.showPath = showPath; self.unsaved = unsaved; self.currentCue = currentCue
         self.nextCue = nextCue; self.fading = fading; self.audio = audio; self.owners = owners; self.osc = osc; self.midi = midi
         self.oscPort = oscPort
         self.solo = solo; self.pfl = pfl; self.monitor = monitor; self.monitorInfo = monitorInfo
+        self.acoustics = acoustics
     }
 
     enum CodingKeys: String, CodingKey {
-        case version, showPath, unsaved, currentCue, nextCue, fading, audio, owners, osc, midi, oscPort, solo, pfl, monitor, monitorInfo
+        case version, showPath, unsaved, currentCue, nextCue, fading, audio, owners, osc, midi, oscPort, solo, pfl, monitor, monitorInfo,
+             acoustics
     }
 
     public init(from decoder: Decoder) throws {
@@ -186,6 +191,7 @@ public struct EngineStatus: Codable, Equatable {
         pfl = try c.decodeIfPresent([UUID].self, forKey: .pfl) ?? []
         monitor = try c.decodeIfPresent(MonitorSettings.self, forKey: .monitor)
         monitorInfo = try c.decodeIfPresent(String.self, forKey: .monitorInfo) ?? ""
+        acoustics = try c.decodeIfPresent(ActiveAcousticsReport.self, forKey: .acoustics)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -205,6 +211,7 @@ public struct EngineStatus: Codable, Equatable {
         try c.encode(pfl, forKey: .pfl)
         try c.encodeIfPresent(monitor, forKey: .monitor)
         try c.encode(monitorInfo, forKey: .monitorInfo)
+        try c.encodeIfPresent(acoustics, forKey: .acoustics)
     }
 
     /// Who moves a source's position now.
