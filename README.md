@@ -422,12 +422,14 @@ swift run -c release feral-cli motion stop              # every clip stops; the 
 The newer shapes and settings:
 
 ```sh
-swift run -c release feral-cli motion add swarm 1 2 track=3 row=2 size=10,8 spread=0.4 jitter=4
 swift run -c release feral-cli motion add waveshaper 1 track=1 row=2 size=12,3 wave=triangle cycles=3 ease=easeInOut fadeout=2
 swift run -c release feral-cli motion play scene 2
+swift run -c release feral-cli motion stop              # the wave glides source 1 home over 2 s
+swift run -c release feral-cli motion add swarm 1 2 track=3 row=3 size=10,8 spread=0.4 jitter=4
+swift run -c release feral-cli motion play scene 3      # both sources flock
 swift run -c release feral-cli motion mute 3            # the swarm plays on, moving nothing; again to unmute
 swift run -c release feral-cli motion copy 1 2 to 3 4   # copy track 1 row 2 to track 3 row 4 (move: the same, moving it)
-swift run -c release feral-cli motion stop              # the wave glides home over 2 s
+swift run -c release feral-cli motion stop
 ```
 
 MIDI timecode, as a show controller would send it:
