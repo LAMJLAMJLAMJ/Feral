@@ -33,6 +33,13 @@ Then the details:
 
 - **Levels**: reflections and tail level, and **Mute**.
 - **Tail**: **Decay** (RT60 in the mids; the slider goes to 12 s, type up to 30), **Lows** and **Highs** (multiples of the mid decay), **Pre-delay** (extra time before the tail starts; the reflections are not delayed), **Diffusion** (low keeps the first echoes distinct, high makes it dense at once), **Modulation** (smooths the colour; 0 can sound metallic).
+- **Late**, as on L-ISA's Room Engine:
+  - **Close / Far**: off, the tail drops by half the source's distance modelling. On, it follows this room's own curve from **Close** (a source at the listener) to **Far** (at the **Far distance**; Auto is the room's farthest speaker from the listener). **Linearity** shapes the curve (0.5 is straight in dB; lower changes most near the listener, higher most far away). **Fade-in** keeps a source dry at the listener and fades the tail in up to a quarter of the far distance.
+  - **Onset**: how long the tail takes to build up after its pre-delay (0 is at once; Auto follows the room's size).
+  - **High-pass** and **Low-pass** on the tail. These also shape room mics' lines.
+  - **Gain shaping**: above 0 the tail gathers round the source's direction (at 1, 12 dB up towards it and 12 dB down opposite); below 0 it moves away from the source, which helps intelligibility.
+  - **Delay shaping**: above 0 the tail arrives later away from the source; below 0 later towards it.
+  - For shaping, a room runs as four zones round the listener (front, left, back, right). A room that room mics feed stays one room, so shaping is off there.
 - **Room (early reflections)**: the box the reflections bounce in, **Width (m)**, **Depth (m)** and **Height (m)**, and **Walls** (how much they absorb: hard walls give loud, bright reflections, soft ones quiet, dull ones). It is **Centred on the listener** unless you untick that and give a floor centre and height. Its size also sets the tail's density.
 - **Speakers**: every speaker but the subs, or tick **Use speaker subset** and tick the speakers it plays on.
 - **Sources**: the sources playing into it.
@@ -41,9 +48,13 @@ Then the details:
 
 When a source has distance modelling on, the reverb follows it less steeply than the direct sound, so the source sounds wetter as it moves away. For example, moving from 2 m to 16 m at 6 dB per doubling: the direct sound falls 18 dB, the reflections about 11 dB, the tail send 9 dB.
 
+## The Reverb fader
+
+The mixer's **Reverb** fader and mute, at its right next to **Master**, set every room's tail and every reflection at once. In a room that room mics feed, it sets the ordinary sources' sends instead, so the mics' loop stays where it is. OSC: `/feral/reverb DB`, `/feral/reverb/mute 0|1`.
+
 ## Rooms in snapshots
 
-Snapshots store each source's room, send and reflections, and fade them; changing room fades out of one and into the other. A snapshot's **Rooms** field stores every room's sound (decay, size, levels, walls, mute; not its name, place or speakers) and fades it on recall. It is on for new snapshots; turn it off in the snapshot's **Stores** list to leave the rooms alone. Changing a room by hand during a fade takes it out of the fade.
+Snapshots store each source's room, send and reflections, and fade them; changing room fades out of one and into the other. A snapshot's **Rooms** field stores every room's sound (decay, size, levels, walls, mute; not its name, place or speakers) and the Master and Reverb faders, and fades them on recall. It is on for new snapshots; turn it off in the snapshot's **Stores** list to leave the rooms alone. Changing a room by hand during a fade takes it out of the fade.
 
 ## Solo and the reverb
 

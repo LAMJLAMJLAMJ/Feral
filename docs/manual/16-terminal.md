@@ -52,6 +52,7 @@ Each command starts with `swift run -c release feral-cli`.
 | `layout import FILE.xld` | Import from Soundvision or ArrayCalc |
 | `audience` | Audience areas for Robin Plus |
 | `taps` | Every source's level and delay per output |
+| `acoustics` | The room mics and their loop gain (as the Active Acoustics window) |
 
 **Control**
 

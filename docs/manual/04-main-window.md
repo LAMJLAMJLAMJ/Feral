@@ -19,7 +19,7 @@ From left to right: the **sidebar**, the **plan** with the **output meters** abo
 | Save | ⌘S | Save the show |
 | Inspector | | Show or hide the inspector |
 
-The **Window** menu also has Mixer in its own window (⌥⌘X) and **Taps** (⌥⌘L).
+The **Window** menu also has Mixer in its own window (⌥⌘X), **Taps** (⌥⌘L) and **Active Acoustics** (⌥⌘A).
 
 ## Sidebar
 
@@ -69,6 +69,7 @@ Under the plan (⇧⌘X) or in its own window (**Window > Mixer**, ⌥⌘X). A s
 - **GT**, **EQ** and **CMP** light when on and open the gate, EQ and compressor ([Input processing](06-processing.md)). An orange bar beside the meters shows gain reduction.
 - **S** (solo) and **PFL** for the headphones ([Headphones](10-headphones.md)).
 - A stereo pair is one strip with two meters.
+- At the right: **Master** (every speaker output, not the headphones) and **Reverb** (every room's tail and reflections; see [Reverb rooms](09-reverb.md#the-reverb-fader)), each with a mute. Snapshots that store rooms store and fade both.
 
 ## Sends window
 

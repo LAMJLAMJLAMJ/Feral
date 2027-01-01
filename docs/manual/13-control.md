@@ -63,6 +63,9 @@ swift run -c release feral-cli trigger remove 2
 | `/feral/motion/clip/{track}/{row}/play`, … | | One clip (also its settings, such as `/speed`, `/scatter`, `/fadeout`) |
 | `/feral/motion/track/{track}/mute`, `/solo` | [0 or 1] | Mute or solo a track (no value toggles it) |
 | `/feral/motion/play`, `/pause`, `/resume`, `/stop`, `/bpm`, `/speed` | | The motion clock |
+| `/feral/room/{r}/close`, `/far`, `/linearity`, `/fadein`, `/onset`, `/hpf`, `/lpf`, `/gainshape`, `/delayshape` | | A room's Late settings |
+| `/feral/master`, `/feral/master/mute` | dB; 0 or 1 | The Master fader |
+| `/feral/reverb`, `/feral/reverb/mute` | dB; 0 or 1 | The Reverb fader |
 | `/feral/subscribe` | [port] ["adm"] | Send me every change |
 | `/feral/ping` | | Answers `/feral/pong` |
 | `/adm/obj/{n}/xyz`, `/aed`, `/azim`, `/elev`, `/dist`, `/gain`, `/mute`, `/w` | | ADM-OSC |
