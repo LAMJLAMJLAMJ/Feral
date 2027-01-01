@@ -60,7 +60,8 @@ swift run -c release feral-cli trigger remove 2
 | `/feral/room/{r}/decay`, `/level`, `/early`, `/predelay`, `/mute`, `/preset` | | A room's settings |
 | `/feral/room/{r}/size`, `/reverberance`, `/heaviness`, `/liveness`, `/presence`, `/envelopment` | 0 to 100 | How the room sounds |
 | `/feral/motion/scene/{row}/play`, `/stop`, `/pause`, `/resume` | ["now"] | A motion scene |
-| `/feral/motion/clip/{track}/{row}/play`, … | | One clip |
+| `/feral/motion/clip/{track}/{row}/play`, … | | One clip (also its settings, such as `/speed`, `/scatter`, `/fadeout`) |
+| `/feral/motion/track/{track}/mute`, `/solo` | [0 or 1] | Mute or solo a track (no value toggles it) |
 | `/feral/motion/play`, `/pause`, `/resume`, `/stop`, `/bpm`, `/speed` | | The motion clock |
 | `/feral/subscribe` | [port] ["adm"] | Send me every change |
 | `/feral/ping` | | Answers `/feral/pong` |

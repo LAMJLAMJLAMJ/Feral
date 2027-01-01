@@ -18,13 +18,34 @@ The **engine** plays the clips, 50 times a second, so moves carry on if the app 
 
 Cells also offer **Duplicate to the next free row** and **Delete clip**; a track can be deleted from its heading.
 
+**Copying and moving clips.** **Copy** a clip from its cell menu, then **Paste** it into an empty cell (or **Paste over this clip**). Or drag a clip to another cell to move it; hold ⌥ while dragging to copy it.
+
+**Big grids.** With more than six tracks or rows, a small map of the whole grid shows in the corner: click it to go there.
+
 ## A clip's settings
 
-- **Shape**: circle, line, figure of eight, spiral, random wander, **Drawn** (a path drawn on the plan with the mouse), or **Follow** another source (the **Leader**, **Later by** a delay, optionally mirrored left-right or front-back).
-- **Path**: centre, width, depth, **Rise** (height), **Rotation** and **Tilt**. On the plan, drag the dot to move the path, the square to size it, and the ring to turn it.
-- **Timing**: **Length** in seconds, beats or bars; **Speed**; **Start point** (phase); **Direction** (Forward, Backward, There and back); round and round, **Once** or a number of **Passes**; **Starts** at once, on the next beat or on the next bar; **Glide on** time from wherever the sources are onto the path.
+- **Shape**: circle, line, figure of eight, spiral, triangle, square, **Wave**, random wander, **Swarm**, **Drawn** (a path drawn on the plan with the mouse), or **Follow** another source (the **Leader**, **Later by** a delay, optionally mirrored left-right or front-back).
+  - **Wave**: a sine, triangle, saw or square wave across the clip's width; **Waves across** sets how many.
+  - **Swarm**: each source strays round a centre that wanders inside the box. **Spread** is how far they stray, **Jitter** how much faster they move.
+- **Path**: centre, width, depth, **Rise** (height), **Rotation** and **Tilt**. On the plan, drag the dot to move the path, the square to size it, and the ring to turn it. **Double-click a path** on the plan to play or stop its clip.
+- **Timing**: **Length** in seconds, beats or bars; **Speed**; **Start point** (phase); **Direction** (Forward, Backward, There and back); round and round, **Once** or a number of **Passes**; **Starts** at once, on the next beat or on the next bar; **Easing** slows the start, the end or both of each pass.
+- **Fade in (glide on)**: the time to glide from wherever the sources are onto the path.
+- **Fade out (glide home)**: when the clip stops, the sources glide back to where they were before it started (a chain of clips remembers the first one's starting point). 0 leaves them where they stop. Stopping a second time, or stopping with "now", ends the fade out at once.
 - **Then**: what happens when it ends: stop, the next row's clip, the row above's clip, the track's first clip, another clip at random, or the clip on a given row.
-- **Several sources**: **Spread along the path**, or **Keep their shape**, with a **Spacing**.
+- **Several sources**: **Spread along the path**, or **Keep their shape**, with a **Spacing**. **Scatter** moves each spread source off the path in its own fixed direction.
+
+## Track mute and solo
+
+Each track's heading has **M** and **S**:
+
+- **M** (mute): its clips play on but move nothing. Unmute it and the sources glide back onto the path.
+- **S** (solo): while any track is solo, only solo tracks move their sources.
+
+Mute and solo are saved in the show.
+
+## Scene buttons
+
+Each row has play (▶, **Play every clip on this row**), **Pause** (pause this row's clips, then resume them) and stop. The scene's inspector has the same.
 
 ## Who owns the sources
 

@@ -71,6 +71,10 @@ Each command starts with `swift run -c release feral-cli`.
 | `motion` | What plays, the clock, the tempo |
 | `motion add circle 1 seconds=8 size=8,8` | Add a clip |
 | `motion scene 1 Intro`, `motion play scene 1`, `motion stop` | Scenes |
+| `motion add waveshaper 1 row=2 size=12,3 wave=triangle cycles=3 ease=easeInOut fadeout=2` | A wave clip with easing and a fade out |
+| `motion add swarm 1 2 row=3 size=10,8 spread=0.4 jitter=4` | A swarm of sources 1 and 2 |
+| `motion mute 3`, `motion solo 3` | Mute or solo track 3 (again to undo) |
+| `motion copy 1 2 to 3 4`, `motion move 1 2 to 3 4` | Copy or move the clip on track 1 row 2 to track 3 row 4 |
 | `motion bpm 90` | Tempo |
 | `motion sync internal`, `sync mtc`, `sync ltc 8` | What the clock follows |
 | `motion at 01:00:05:00 play scene 1` | A timecode trigger |

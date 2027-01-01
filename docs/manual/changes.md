@@ -4,6 +4,7 @@ Newest first. Each line names the feature and the manual page that covers it.
 
 ## 2027-01
 
+- **Motion additions** (PR #23): triangle, square, wave and swarm shapes, easing, fade out, scatter, track mute and solo, row pause, copy, paste and drag clips, double-click a path, grid map. Also the sidebar lists' new header layout. [Motion](12-motion.md), [The main window](04-main-window.md#sidebar)
 - The manual itself (this folder).
 
 ## 2026-12

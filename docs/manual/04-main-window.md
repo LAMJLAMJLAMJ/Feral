@@ -25,7 +25,7 @@ The **Window** menu also has Mixer in its own window (⌥⌘X) and **Taps** (⌥
 
 At the top, the **GO panel**: the NOW and NEXT cue, **GO** (⌘↩) and **Stop** fades (⌘.).
 
-Below it, one list at a time: **Cues**, **Snapshots**, **Sources**, **Speakers** and **Rooms**. Select an item to edit it in the inspector. ⌘-click or ⇧-click selects several sources or speakers.
+Below it, one list at a time: **Cues**, **Snapshots**, **Sources**, **Speakers** and **Rooms**. Each list's buttons (such as **Add**, **Store**, **Stereo**, **Group**, **Layout**, **Safe**) are on their own row at the top, with the column titles below them over their columns. Select an item to edit it in the inspector. ⌘-click or ⇧-click selects several sources or speakers.
 
 At the bottom, the status: the engine (with Start and Stop), the audio device, OSC, MIDI and the render load.
 
