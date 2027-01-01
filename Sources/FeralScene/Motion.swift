@@ -26,6 +26,15 @@ public enum MotionShape: String, Codable, CaseIterable, Equatable {
     case path
     /// Follows another source (its leader), later by `delaySeconds`, mirrored if asked.
     case follow
+    /// Round a triangle, from its corner on the stage side.
+    case triangle
+    /// Round a square, from the middle of its stage side.
+    case square
+    /// A wave across the clip's width, `cycles` waves long, as deep as the clip (`waveform`, `phase`).
+    case waveshaper
+    /// The sources flock: each strays round a shared centre that wanders inside the clip's box
+    /// (`swarmSpread`, `swarmSpeed`).
+    case swarm
 
     public var label: String {
         switch self {
@@ -36,6 +45,64 @@ public enum MotionShape: String, Codable, CaseIterable, Equatable {
         case .wander: return "Random wander"
         case .path: return "Drawn path"
         case .follow: return "Follow"
+        case .triangle: return "Triangle"
+        case .square: return "Square"
+        case .waveshaper: return "Wave"
+        case .swarm: return "Swarm"
+        }
+    }
+
+    /// Shapes that run along a path one way or the other (the others ignore direction and easing).
+    public var hasDirection: Bool { ![.wander, .swarm, .follow].contains(self) }
+}
+
+/// How a clip speeds up and slows down along each pass.
+public enum MotionEasing: String, Codable, CaseIterable, Equatable {
+    /// An even speed.
+    case linear
+    /// Starts slowly.
+    case easeIn
+    /// Ends slowly.
+    case easeOut
+    /// Starts and ends slowly.
+    case easeInOut
+
+    public var label: String {
+        switch self {
+        case .linear: return "Even"
+        case .easeIn: return "Slow start"
+        case .easeOut: return "Slow end"
+        case .easeInOut: return "Slow start and end"
+        }
+    }
+
+    /// Where a share `f` (0 to 1) of the pass's time is along the path.
+    public func apply(_ f: Double) -> Double {
+        let x = min(max(f, 0), 1)
+        switch self {
+        case .linear: return x
+        case .easeIn: return x * x
+        case .easeOut: return 1 - (1 - x) * (1 - x)
+        case .easeInOut: return x * x * (3 - 2 * x)
+        }
+    }
+}
+
+/// The wave a waveshaper clip draws.
+public enum MotionWaveform: String, Codable, CaseIterable, Equatable {
+    case sine, triangle, saw, square
+
+    public var label: String { rawValue.capitalized }
+
+    /// The wave's height (-1 to 1) `x` waves in.
+    public func value(_ x: Double) -> Double {
+        let f = x - x.rounded(.down)
+        switch self {
+        case .sine: return sin(2 * .pi * x)
+        case .triangle: return f < 0.25 ? 4 * f : f < 0.75 ? 2 - 4 * f : 4 * f - 4
+        case .saw: return 2 * f - 1
+        // Softened, so a source does not jump from side to side.
+        case .square: return tanh(6 * sin(2 * .pi * x)) / tanh(6)
         }
     }
 }
@@ -156,6 +223,23 @@ public struct MotionClip: Codable, Equatable, Identifiable {
     public var groupMode: MotionGroupMode
     /// spread: how much of a pass the sources span, 0 (all together) to 1 (evenly round a closed path).
     public var spacing: Double
+    /// spread: each source strays this far from the path, in its own fixed direction, as a share of
+    /// half the clip's size (0 keeps them on it).
+    public var scatter: Double
+
+    // Newer settings.
+    /// How it speeds up and slows down along each pass.
+    public var easing: MotionEasing
+    /// When stopped, the seconds its sources take to glide back to where they were when it started
+    /// (0: they stay where they are).
+    public var fadeOutSeconds: Double
+    /// waveshaper: the wave, and how many waves across the width.
+    public var waveform: MotionWaveform
+    public var cycles: Double
+    /// swarm: how far each source strays from the flock's centre (a share of the box), and how much
+    /// faster it strays than the centre wanders.
+    public var swarmSpread: Double
+    public var swarmSpeed: Double
 
     public init(id: UUID = UUID(), row: Int, name: String? = nil, shape: MotionShape, centre: Position = Position(0, 5, 1.6),
                 sizeX: Double = 8, sizeY: Double = 8, sizeZ: Double = 0, rotation: Double = 0, tilt: Double = 0,
@@ -164,22 +248,26 @@ public struct MotionClip: Codable, Equatable, Identifiable {
                 jumpRow: Int? = nil, startOn: MotionStart = .free, glideSeconds: Double = 1,
                 frequencyX: Double = 1, frequencyY: Double = 2, phase: Double = 0, turns: Double = 3, inner: Double = 0.1,
                 points: [Position] = [], closed: Bool = false, leader: UUID? = nil, delaySeconds: Double = 0.5,
-                flipX: Bool = false, flipY: Bool = false, groupMode: MotionGroupMode = .spread, spacing: Double = 0) {
+                flipX: Bool = false, flipY: Bool = false, groupMode: MotionGroupMode = .spread, spacing: Double = 0,
+                scatter: Double = 0, easing: MotionEasing = .linear, fadeOutSeconds: Double = 0, waveform: MotionWaveform = .sine,
+                cycles: Double = 2, swarmSpread: Double = 0.3, swarmSpeed: Double = 3) {
         self.id = id; self.row = row; self.name = name; self.shape = shape; self.centre = centre
         self.sizeX = sizeX; self.sizeY = sizeY; self.sizeZ = sizeZ; self.rotation = rotation; self.tilt = tilt
         self.length = length; self.unit = unit; self.speed = speed; self.offset = offset
-        self.direction = direction ?? (shape == .line ? .pingPong : .forward)
+        self.direction = direction ?? (shape == .line || shape == .waveshaper ? .pingPong : .forward)
         self.loop = loop; self.repeats = repeats; self.finish = finish; self.jumpRow = jumpRow; self.startOn = startOn
         self.glideSeconds = glideSeconds; self.frequencyX = frequencyX; self.frequencyY = frequencyY; self.phase = phase
         self.turns = turns; self.inner = inner; self.points = points; self.closed = closed; self.leader = leader
         self.delaySeconds = delaySeconds; self.flipX = flipX; self.flipY = flipY; self.groupMode = groupMode
-        self.spacing = spacing
+        self.spacing = spacing; self.scatter = scatter; self.easing = easing; self.fadeOutSeconds = fadeOutSeconds
+        self.waveform = waveform; self.cycles = cycles; self.swarmSpread = swarmSpread; self.swarmSpeed = swarmSpeed
     }
 
     enum CodingKeys: String, CodingKey {
         case id, row, name, shape, centre, sizeX, sizeY, sizeZ, rotation, tilt, length, unit, speed, offset, direction, loop,
              repeats, finish, jumpRow, startOn, glideSeconds, frequencyX, frequencyY, phase, turns, inner, points, closed,
-             leader, delaySeconds, flipX, flipY, groupMode, spacing
+             leader, delaySeconds, flipX, flipY, groupMode, spacing, scatter, easing, fadeOutSeconds, waveform, cycles,
+             swarmSpread, swarmSpeed
     }
 
     public init(from decoder: Decoder) throws {
@@ -205,6 +293,9 @@ public struct MotionClip: Codable, Equatable, Identifiable {
         leader = try c.decodeIfPresent(UUID.self, forKey: .leader)
         delaySeconds = try v(.delaySeconds, d.delaySeconds); flipX = try v(.flipX, d.flipX); flipY = try v(.flipY, d.flipY)
         groupMode = try v(.groupMode, d.groupMode); spacing = try v(.spacing, d.spacing)
+        scatter = try v(.scatter, d.scatter); easing = try v(.easing, d.easing); fadeOutSeconds = try v(.fadeOutSeconds, d.fadeOutSeconds)
+        waveform = try v(.waveform, d.waveform); cycles = try v(.cycles, d.cycles)
+        swarmSpread = try v(.swarmSpread, d.swarmSpread); swarmSpeed = try v(.swarmSpeed, d.swarmSpeed)
     }
 
     /// Its name, or its shape.
@@ -238,6 +329,11 @@ public struct MotionClip: Codable, Equatable, Identifiable {
             throw ConfigError("\(where_): delaySeconds must be from 0 to \(Int(MotionSettings.maxFollowDelay))")
         }
         guard (0...1).contains(spacing) else { throw ConfigError("\(where_): spacing must be from 0 to 1") }
+        guard scatter.isFinite, (0...1).contains(scatter) else { throw ConfigError("\(where_): scatter must be from 0 to 1") }
+        guard fadeOutSeconds.isFinite, (0...60).contains(fadeOutSeconds) else { throw ConfigError("\(where_): fadeOutSeconds must be from 0 to 60") }
+        guard cycles.isFinite, (0.1...100).contains(cycles) else { throw ConfigError("\(where_): cycles must be from 0.1 to 100") }
+        guard swarmSpread.isFinite, (0...1).contains(swarmSpread) else { throw ConfigError("\(where_): swarmSpread must be from 0 to 1") }
+        guard swarmSpeed.isFinite, (0...100).contains(swarmSpeed) else { throw ConfigError("\(where_): swarmSpeed must be from 0 to 100") }
         guard (0...0.99).contains(inner) else { throw ConfigError("\(where_): inner must be from 0 to 0.99") }
         guard abs(turns) <= 100, abs(frequencyX) <= 100, abs(frequencyY) <= 100 else {
             throw ConfigError("\(where_): turns and frequencies must be within 100")
@@ -263,14 +359,18 @@ public struct MotionTrack: Codable, Equatable, Identifiable {
     /// Or a source group: its members as they are when a clip starts.
     public var sourceGroup: UUID?
     public var clips: [MotionClip]
+    /// A muted track's clips play on but do not move its sources; while any track is solo, only solo
+    /// tracks move theirs. Unmuted, the sources glide back onto the path (the clip's glide).
+    public var muted: Bool
+    public var solo: Bool
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, colour: String? = nil, sources: [UUID] = [],
-                sourceGroup: UUID? = nil, clips: [MotionClip] = []) {
+                sourceGroup: UUID? = nil, clips: [MotionClip] = [], muted: Bool = false, solo: Bool = false) {
         self.id = id; self.number = number; self.name = name; self.colour = colour; self.sources = sources
-        self.sourceGroup = sourceGroup; self.clips = clips
+        self.sourceGroup = sourceGroup; self.clips = clips; self.muted = muted; self.solo = solo
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, colour, sources, sourceGroup, clips }
+    enum CodingKeys: String, CodingKey { case id, number, name, colour, sources, sourceGroup, clips, muted, solo }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -281,6 +381,8 @@ public struct MotionTrack: Codable, Equatable, Identifiable {
         sources = try c.decodeIfPresent([UUID].self, forKey: .sources) ?? []
         sourceGroup = try c.decodeIfPresent(UUID.self, forKey: .sourceGroup)
         clips = try c.decodeIfPresent([MotionClip].self, forKey: .clips) ?? []
+        muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        solo = try c.decodeIfPresent(Bool.self, forKey: .solo) ?? false
     }
 
     public var label: String { name.map { "\(number) \($0)" } ?? "\(number)" }
@@ -520,6 +622,11 @@ public struct MotionSettings: Codable, Equatable {
         Array(Set(tracks.flatMap { $0.clips.map(\.row) } + scenes.map(\.row))).sorted()
     }
 
+    /// Whether a track moves its sources now: not muted, and solo if any track is.
+    public func audible(_ t: MotionTrack) -> Bool {
+        !t.muted && (t.solo || !tracks.contains { $0.solo })
+    }
+
     public func sceneName(_ row: Int) -> String? { scenes.first { $0.row == row }?.name }
 
     /// The clip with this id, and its track.
@@ -578,5 +685,36 @@ extension ShowState {
                 show.motion.tracks[t].clips[c].leader = nil
             }
         }
+    }
+}
+
+extension MotionSettings {
+    /// The commands that copy (or move) the clip in one cell of the grid to another: the copy gets a
+    /// new id and the new row, and replaces a clip already there.
+    public static func copy(_ m: MotionSettings, from: (track: UUID, row: Int), to: (track: UUID, row: Int), move: Bool) throws -> [Command] {
+        guard var source = m.track(from.track), let clip = source.clip(row: from.row) else {
+            throw ConfigError("motion: there is no clip to \(move ? "move" : "copy") there")
+        }
+        guard var target = m.track(to.track) else { throw ConfigError("motion: no track to \(move ? "move" : "copy") the clip to") }
+        guard (1...maxRows).contains(to.row) else { throw ConfigError("motion: rows are from 1 to \(maxRows)") }
+        if from.track == to.track && from.row == to.row { return [] }
+        var c = clip
+        c.row = to.row
+        if !move { c.id = UUID() }
+        if from.track == to.track {
+            if move { target.clips.removeAll { $0.id == clip.id } }
+            target.clips.removeAll { $0.row == to.row }
+            target.clips.append(c)
+            return [.setMotionTrack(track: target)]
+        }
+        var commands: [Command] = []
+        if move {
+            source.clips.removeAll { $0.id == clip.id }
+            commands.append(.setMotionTrack(track: source))
+        }
+        target.clips.removeAll { $0.row == to.row }
+        target.clips.append(c)
+        commands.append(.setMotionTrack(track: target))
+        return commands
     }
 }

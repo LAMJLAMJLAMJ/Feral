@@ -83,4 +83,23 @@ final class MotionControlTests: XCTestCase {
         mirror.handle(e)
         XCTAssertEqual(mirror.motion?.clock, 12.5)
     }
+
+    func testOSCMutesAndSolosTracksAndSetsScatterAndFade() throws {
+        let s = try state()
+        guard case .apply(.setMotionTrack(let t)) = try actions("/feral/motion/track/1/mute", [.int(1)], s).first else {
+            return XCTFail("no mute")
+        }
+        XCTAssertTrue(t.muted)
+        guard case .apply(.setMotionTrack(let u)) = try actions("/feral/motion/track/vox/solo", [], s).first else {
+            return XCTFail("no solo")
+        }
+        XCTAssertTrue(u.solo)   // no argument: toggles
+        guard case .apply(.setMotionTrack(let v)) = try actions("/feral/motion/clip/1/2/scatter", [.float(0.4)], s).first,
+              case .apply(.setMotionTrack(let w)) = try actions("/feral/motion/clip/1/2/fadeout", [.float(3)], s).first else {
+            return XCTFail("no clip settings")
+        }
+        XCTAssertEqual(v.clip(row: 2)?.scatter ?? 0, 0.4, accuracy: 1e-6)
+        XCTAssertEqual(w.clip(row: 2)?.fadeOutSeconds, 3)
+        XCTAssertThrowsError(try actions("/feral/motion/clip/1/2/scatter", [.float(2)], s))
+    }
 }
