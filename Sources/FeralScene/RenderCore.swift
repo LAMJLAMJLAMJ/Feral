@@ -201,6 +201,13 @@ public final class RenderState {
     private var handle: OpaquePointer?
     public let inputs: Int
     public let outputs: Int
+    /// What has been sent into each core room, by input, and the sum of its output taps' sizes (for
+    /// tests and the log).
+    public private(set) var roomSends: [Int: [Int: Float]] = [:]
+    public private(set) var roomOutputTotals: [Int: Float] = [:]
+
+    public func roomSend(input: Int, room: Int) -> Float { roomSends[room]?[input] ?? 0 }
+    public func roomOutputGain(room: Int) -> Float { roomOutputTotals[room] ?? 0 }
 
     /// inputs and outputs up to 256 each.
     public init(inputs: Int, outputs: Int) {
@@ -260,6 +267,12 @@ public final class RenderState {
     /// An input's send to a room, linear.
     public func addRoomSend(input: Int, room: Int, gain: Float) {
         precondition(feral_state_add_room_send(live, Int32(input), Int32(room), gain) == 0, "input or room out of range")
+        roomSends[room, default: [:]][input, default: 0] += gain
+    }
+
+    /// Delays an input's send into a room (samples; it glides when it changes).
+    public func setRoomSendDelay(input: Int, room: Int, samples: Double) {
+        precondition(feral_state_set_room_send_delay(live, Int32(input), Int32(room), Float(samples)) == 0, "input or room out of range")
     }
 
     /// Sends an input's room send straight into one of the room's lines (nil: back into the sum).
@@ -270,6 +283,7 @@ public final class RenderState {
     /// One of a room's tail lines to an output, linear.
     public func addRoomOutput(room: Int, line: Int, output: Int, gain: Float) {
         precondition(feral_state_add_room_output(live, Int32(room), Int32(line), Int32(output), gain) == 0, "room output out of range")
+        roomOutputTotals[room, default: 0] += abs(gain)
     }
 
     /// An input's early reflections: delays in samples, linear gains, and the wall filter they share.
@@ -314,13 +328,20 @@ public struct RoomParams: Equatable {
     public var modulation = 0.5
     /// A unitary (all-pass) room, for room mics (see feral_room_params.unitary).
     public var unitary = false
+    /// Samples over which the tail builds up (0: at once).
+    public var onset = 0.0
+    /// The tail's high-pass and low-pass in Hz (0: off).
+    public var hpfHz = 0.0
+    public var lpfHz = 0.0
+    /// Decorrelates rooms with the same settings (a room's shaping zones).
+    public var seed = 0
 
     public init(sampleRate: Double) { lineLength = 0.02 * sampleRate }
 
     public static func == (a: RoomParams, b: RoomParams) -> Bool {
         a.on == b.on && a.decay == b.decay && a.crossoverLowHz == b.crossoverLowHz && a.crossoverHighHz == b.crossoverHighHz
             && a.predelay == b.predelay && a.lineLength == b.lineLength && a.diffusion == b.diffusion && a.modulation == b.modulation
-            && a.unitary == b.unitary
+            && a.unitary == b.unitary && a.onset == b.onset && a.hpfHz == b.hpfHz && a.lpfHz == b.lpfHz && a.seed == b.seed
     }
 
     var cValue: feral_room_params {
@@ -333,6 +354,10 @@ public struct RoomParams: Equatable {
         p.diffusion = Float(diffusion)
         p.modulation = Float(modulation)
         p.unitary = unitary ? 1 : 0
+        p.onset = Float(onset)
+        p.hpf = Float(hpfHz)
+        p.lpf = Float(lpfHz)
+        p.seed = Int32(seed)
         return p
     }
 }

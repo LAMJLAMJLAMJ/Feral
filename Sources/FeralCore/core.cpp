@@ -29,7 +29,8 @@ feral_state::feral_state(int inputs, int outputs)
     : inputs(inputs), outputs(outputs), taps(outputs), outputParams(outputs, feral_output_defaults()),
       inputParams(inputs, feral_input_defaults()), limiterRelease(outputs, 1.0f), motion(feral_motion_defaults(48000)),
       roomSend(static_cast<size_t>(FERAL_MAX_ROOMS) * inputs, 0.0f),
-      roomSendLine(static_cast<size_t>(FERAL_MAX_ROOMS) * inputs, int8_t(-1)) {
+      roomSendLine(static_cast<size_t>(FERAL_MAX_ROOMS) * inputs, int8_t(-1)),
+      roomSendDelay(static_cast<size_t>(FERAL_MAX_ROOMS) * inputs, 0.0f) {
     rooms.fill(feral_room_defaults(48000));
 }
 
@@ -503,6 +504,7 @@ struct feral_core {
     // The reverb (rooms and early reflections). Audio thread only, like the voices.
     feral::RoomRuntime *rooms[FERAL_MAX_ROOMS] = {};
     float roomSendNow[FERAL_MAX_ROOMS][FERAL_MAX_CHANNELS] = {};
+    double roomDelayNow[FERAL_MAX_ROOMS][FERAL_MAX_CHANNELS] = {}; // each send's delay as it glides
     float *roomInput = nullptr;     // FERAL_MAX_ROOMS blocks
     float *roomLineInput = nullptr; // FERAL_MAX_ROOMS * FERAL_ROOM_LINES blocks: sends straight into a line
     ReflectionVoice *reflectionVoices = nullptr; // FERAL_MAX_CHANNELS * FERAL_MAX_REFLECTIONS
@@ -753,7 +755,17 @@ feral_room_params feral_room_defaults(double sample_rate) {
     p.diffusion = 0.7f;
     p.modulation = 0.5f;
     p.unitary = 0;
+    p.onset = 0;
+    p.hpf = 0;
+    p.lpf = 0;
+    p.seed = 0;
     return p;
+}
+
+int feral_state_set_room_send_delay(feral_state *state, int input, int room, float samples) {
+    if (input < 0 || input >= state->inputs || room < 0 || room >= FERAL_MAX_ROOMS) return -1;
+    state->roomSendDelay[static_cast<size_t>(room) * state->inputs + input] = std::isfinite(samples) ? std::max(0.0f, samples) : 0.0f;
+    return 0;
 }
 
 int feral_state_set_room(feral_state *state, int room, const feral_room_params *params) {
@@ -1786,6 +1798,21 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
             now[in] = target;
             if (g0 == 0 && target == 0) continue;
             const int toLine = in < next->inputs ? next->roomSendLine[static_cast<size_t>(r) * next->inputs + in] : -1;
+            // A delayed send (shaping zones) reads the input's delay line, gliding to a new delay by
+            // at most a tenth of the block each block.
+            double &dNow = core->roomDelayNow[r][in];
+            const double maxDelay = std::min<double>(core->sampleRate, core->lineMask - FERAL_MAX_FRAMES - 4);
+            const double dTarget = toLine >= 0 || in >= next->inputs
+                ? 0.0 : std::clamp<double>(next->roomSendDelay[static_cast<size_t>(r) * next->inputs + in], 0, maxDelay);
+            const double d0 = dNow, step = 0.1 * frames;
+            const double d1 = std::fabs(dTarget - d0) <= step ? dTarget : d0 + (dTarget > d0 ? step : -step);
+            dNow = d1;
+            if (d0 > 0 || d1 > 0) {
+                const DelayLine line = core->inputLine(in);
+                line.accumulate(job.block, frames, d0, d1, g0, target, x);
+                if (soloing && core->soloNow[in]) line.accumulate(job.block, frames, d0, d1, g0, target, xs);
+                continue;
+            }
             if (const float *src = core->inputSources[in]) {
                 float *dst = toLine >= 0 ? lineIn[toLine] : x;
                 if (g0 == target) accumulate(dst, src, target, frames);

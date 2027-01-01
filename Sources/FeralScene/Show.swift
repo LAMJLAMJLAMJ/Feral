@@ -491,14 +491,16 @@ public struct Snapshot: Codable, Equatable, Identifiable {
     public var sources: [SourceUpdate]
     /// The rooms' sound, when it stores rooms (empty: a recall leaves the rooms as they are).
     public var rooms: [RoomValues]
+    /// The Master and Reverb faders, stored with the rooms (none: a recall leaves them as they are).
+    public var mix: Mix?
 
     public init(id: UUID = UUID(), number: Int, name: String, fadeSeconds: Double = 0, curve: FadeCurve = .linear,
-                sources: [SourceUpdate] = [], rooms: [RoomValues] = []) {
+                sources: [SourceUpdate] = [], rooms: [RoomValues] = [], mix: Mix? = nil) {
         self.id = id; self.number = number; self.name = name; self.fadeSeconds = fadeSeconds
-        self.curve = curve; self.sources = sources; self.rooms = rooms
+        self.curve = curve; self.sources = sources; self.rooms = rooms; self.mix = mix
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, fadeSeconds, curve, sources, rooms }
+    enum CodingKeys: String, CodingKey { case id, number, name, fadeSeconds, curve, sources, rooms, mix }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -509,6 +511,7 @@ public struct Snapshot: Codable, Equatable, Identifiable {
         curve = try c.decodeIfPresent(FadeCurve.self, forKey: .curve) ?? .linear
         sources = try c.decodeIfPresent([SourceUpdate].self, forKey: .sources) ?? []
         rooms = try c.decodeIfPresent([RoomValues].self, forKey: .rooms) ?? []
+        mix = try c.decodeIfPresent(Mix.self, forKey: .mix)
     }
 
     /// "3 Act 1 open".
@@ -604,6 +607,8 @@ public struct Show: Codable, Equatable {
     public var motion: MotionSettings
     /// Mutes every room mic's Early Matrix (left out of the file when off).
     public var earlyMute: Bool? = nil
+    /// The Master and Reverb faders (left out of the file at their defaults).
+    public var mix: Mix? = nil
 
     public init(name: String, sources: [Source] = [], groups: [SpeakerGroup] = [], snapshots: [Snapshot] = [],
                 cues: [Cue] = [], control: ControlSettings = ControlSettings(), rooms: [Room] = [],
@@ -616,7 +621,7 @@ public struct Show: Codable, Equatable {
         sourceGroups = []
     }
 
-    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms, motion, earlyMute }
+    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms, motion, earlyMute, mix }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -634,6 +639,7 @@ public struct Show: Codable, Equatable {
         rooms = try c.decodeIfPresent([Room].self, forKey: .rooms) ?? []
         motion = try c.decodeIfPresent(MotionSettings.self, forKey: .motion) ?? MotionSettings()
         earlyMute = try c.decodeIfPresent(Bool.self, forKey: .earlyMute)
+        mix = try c.decodeIfPresent(Mix.self, forKey: .mix)
         // Migrations from older schemas go here, oldest first.
         schema = showSchema
     }

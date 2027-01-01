@@ -113,7 +113,8 @@ public:
         const uint32_t preMask = preSize - 1;
         float *pre = memory + static_cast<size_t>(N) * lineSize;
         for (int n = 0; n < frames; ++n) pre[(preWrite + static_cast<uint32_t>(n)) & preMask] = x ? x[n] : 0.0f;
-        const double target = std::clamp<double>(p.predelay, 0, FERAL_ROOM_MAX_PREDELAY * fs);
+        setOnset(p);
+        const double target = std::clamp<double>(p.predelay, 0, FERAL_ROOM_MAX_PREDELAY * fs - onsetAt[onsetTaps - 1]);
         if (target - predelay >= 1) {
             // Later: jump there at once, the input rising back from silence over 2 ms. A crossfade
             // would keep playing the shorter pre-delay for a while, and the tail would come early.
@@ -135,10 +136,12 @@ public:
         for (int n = 0; n < frames; ++n) {
             // The input, pre-delayed.
             const uint32_t at = preWrite + static_cast<uint32_t>(n);
-            float in = pre[(at - static_cast<uint32_t>(predelay)) & preMask];
+            float in = 0;
+            for (int k = 0; k < onsetTaps; ++k) in += onsetGain[k] * pre[(at - static_cast<uint32_t>(predelay + onsetAt[k])) & preMask];
             if (fadeLeft > 0) {
                 const float w = static_cast<float>(fadeLeft) / static_cast<float>(fadeLength);
-                const float old = pre[(at - static_cast<uint32_t>(fromPredelay)) & preMask];
+                float old = 0;
+                for (int k = 0; k < onsetTaps; ++k) old += onsetGain[k] * pre[(at - static_cast<uint32_t>(fromPredelay + onsetAt[k])) & preMask];
                 in = in * (1 - w) + old * w;
                 --fadeLeft;
             }
@@ -182,7 +185,7 @@ public:
                 lp2[j] += c2 * (lp2a[j] - lp2[j]);
                 const float s = gain[j][0] * lp1[j] + gain[j][1] * (lp2[j] - lp1[j]) + gain[j][2] * (y - lp2[j]);
                 v[j] = s;
-                if (!unitary) out[j][n] = s;
+                if (!unitary) out[j][n] = filtered(j, s);
             }
             // Mix them (a fast Walsh-Hadamard transform, scaled to be lossless) and write them back
             // with the input, which goes into every line with its own sign.
@@ -199,24 +202,26 @@ public:
                 const float g = feedback;
                 for (int j = 0; j < N; ++j) {
                     const float m = v[j] * kScale;
-                    const float object = inputSign(j) ? -in : in;
+                    const float object = sign(j) ? -in : in;
                     const float u = object + (lineIn && lineIn[j] ? lineIn[j][n] : 0.0f);
                     const float w = u - g * m;
                     float *line = memory + static_cast<size_t>(j) * lineSize;
                     line[lineWrite & mask] = w;
                     // The all-pass's output, less its instantaneous part for the summed sends (they
                     // get the tail only, like a normal room's).
-                    out[j][n] = g * (w - object) + m;
+                    out[j][n] = filtered(j, g * (w - object) + m);
                 }
             } else {
                 for (int j = 0; j < N; ++j) {
                     float *line = memory + static_cast<size_t>(j) * lineSize;
-                    line[lineWrite & mask] = v[j] * kScale + (inputSign(j) ? -in : in) + (lineIn && lineIn[j] ? lineIn[j][n] : 0.0f);
+                    line[lineWrite & mask] = v[j] * kScale + (sign(j) ? -in : in) + (lineIn && lineIn[j] ? lineIn[j][n] : 0.0f);
                 }
             }
             ++lineWrite;
         }
         preWrite += static_cast<uint32_t>(frames);
+        for (auto &f : hp) f.flush();
+        for (auto &f : lo) f.flush();
         for (int j = 0; j < N; ++j) {
             lp1[j] = flush(lp1[j]);
             lp2[j] = flush(lp2[j]);
@@ -249,6 +254,83 @@ private:
     float diffusion = 0, targetDiffusion = 0;
     float lp1[N] = {}, lp2[N] = {}, lp1a[N] = {}, lp2a[N] = {};
     float interp[N] = {}; // each line's all-pass interpolator's last output
+    int seed = 0;
+
+    // Onset: the summed input read at these offsets after the pre-delay, at these gains.
+    static constexpr int kOnsetTaps = 8;
+    int onsetTaps = 1;
+    double onsetAt[kOnsetTaps] = {};
+    float onsetGain[kOnsetTaps] = {1};
+    float lastOnset = -1;
+
+    void setOnset(const feral_room_params &p) {
+        const float o = std::isfinite(p.onset) ? std::clamp<float>(p.onset, 0, static_cast<float>(0.4 * fs)) : 0;
+        if (o == lastOnset) return;
+        lastOnset = o;
+        if (o < 1) {
+            onsetTaps = 1;
+            onsetAt[0] = 0;
+            onsetGain[0] = 1;
+            return;
+        }
+        // Eight taps over the onset, each louder than the last (the level rises linearly), together
+        // keeping the input's energy; uneven spacing so they don't make a comb.
+        onsetTaps = kOnsetTaps;
+        double sum = 0;
+        for (int k = 0; k < kOnsetTaps; ++k) {
+            const double x = (k + 0.37 * std::sin(2.3 * k + 0.5) * (k > 0 && k < kOnsetTaps - 1)) / (kOnsetTaps - 1);
+            onsetAt[k] = std::round(o * x);
+            onsetGain[k] = static_cast<float>(k + 1);
+            sum += onsetGain[k] * onsetGain[k];
+        }
+        for (int k = 0; k < kOnsetTaps; ++k) onsetGain[k] = static_cast<float>(onsetGain[k] / std::sqrt(sum));
+    }
+
+    // The tail's high-pass and low-pass (two second-order sections per line).
+    struct Section {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+        bool on = false;
+    };
+    struct State {
+        float z1 = 0, z2 = 0;
+        void flush() { z1 = RoomRuntime::flush(z1); z2 = RoomRuntime::flush(z2); }
+    };
+    Section hpSection, loSection;
+    State hp[N], lo[N];
+    float lastHpf = -1, lastLpf = -1;
+
+    static float run(const Section &c, State &st, float x) {
+        const float y = c.b0 * x + st.z1;
+        st.z1 = c.b1 * x - c.a1 * y + st.z2;
+        st.z2 = c.b2 * x - c.a2 * y;
+        return y;
+    }
+
+    float filtered(int j, float x) {
+        if (hpSection.on) x = run(hpSection, hp[j], x);
+        if (loSection.on) x = run(loSection, lo[j], x);
+        return x;
+    }
+
+    void setFilters(const feral_room_params &p) {
+        auto make = [&](float hz, bool high) {
+            Section c;
+            if (!std::isfinite(hz) || hz <= 0 || hz >= 0.45 * fs) return c;
+            const double w = 2 * M_PI * hz / fs, q = M_SQRT1_2;
+            const double cw = std::cos(w), alpha = std::sin(w) / (2 * q), a0 = 1 + alpha;
+            if (high) {
+                c.b0 = static_cast<float>((1 + cw) / 2 / a0); c.b1 = static_cast<float>(-(1 + cw) / a0); c.b2 = c.b0;
+            } else {
+                c.b0 = static_cast<float>((1 - cw) / 2 / a0); c.b1 = static_cast<float>((1 - cw) / a0); c.b2 = c.b0;
+            }
+            c.a1 = static_cast<float>(-2 * cw / a0);
+            c.a2 = static_cast<float>((1 - alpha) / a0);
+            c.on = true;
+            return c;
+        };
+        if (p.hpf != lastHpf) { lastHpf = p.hpf; hpSection = make(p.hpf, true); }
+        if (p.lpf != lastLpf) { lastLpf = p.lpf; loSection = make(p.lpf, false); }
+    }
     float c1 = 0, c2 = 0;
     double predelay = 0, fromPredelay = 0;
     int fadeLeft = 0, fadeLength = 1;
@@ -269,6 +351,11 @@ private:
 
     /// Whether line j takes the input inverted: half the lines, in a pattern no Hadamard row has.
     static bool inputSign(int j) { return (0x6A95u >> j) & 1u; }
+    /// With the room's seed: other zones of the same room get other patterns.
+    bool sign(int j) const {
+        static constexpr uint32_t kPatterns[FERAL_ROOM_ZONES] = {0x6A95u, 0x9C53u, 0x35ACu, 0xC96Au};
+        return (kPatterns[static_cast<uint32_t>(seed) % FERAL_ROOM_ZONES] >> j) & 1u;
+    }
 
     static bool isPrime(uint32_t n) {
         if (n < 2) return false;
@@ -287,13 +374,16 @@ private:
         std::fill(lp1a, lp1a + N, 0.0f);
         std::fill(lp2a, lp2a + N, 0.0f);
         std::fill(interp, interp + N, 0.0f);
+        for (auto &f : hp) f = {};
+        for (auto &f : lo) f = {};
         lastLine = -1;
+        lastHpf = lastLpf = -1;
         updateTargets(p);
         for (int j = 0; j < N; ++j) {
             length[j] = targetLength[j];
             for (int b = 0; b < 3; ++b) gain[j][b] = targetGain[j][b];
-            rate[j] = 0.09 + 0.071 * j;
-            phase[j] = 0.7 * j;
+            rate[j] = 0.09 + 0.071 * j + 0.013 * seed;
+            phase[j] = 0.7 * j + 1.3 * seed;
         }
         inputGain = targetInputGain;
         diffusion = targetDiffusion;
@@ -311,7 +401,8 @@ private:
                         static_cast<float>(std::exp((decayRate[b] - decayRate[1]) * length[j]));
         }
         depthNow = depthFor(p.modulation);
-        predelay = std::clamp<double>(p.predelay, 0, FERAL_ROOM_MAX_PREDELAY * fs);
+        setOnset(p);
+        predelay = std::clamp<double>(p.predelay, 0, FERAL_ROOM_MAX_PREDELAY * fs - onsetAt[onsetTaps - 1]);
         fadeLeft = 0;
         riseLeft = 0;
         running = true;
@@ -321,7 +412,9 @@ private:
     /// they changed: finding the lengths' primes is the costly part).
     void updateTargets(const feral_room_params &p) {
         targetDiffusion = std::isfinite(p.diffusion) ? std::clamp(p.diffusion, 0.0f, 1.0f) : 0.7f;
-        bool changed = p.line_length != lastLine;
+        bool changed = p.line_length != lastLine || p.seed != seed;
+        seed = p.seed;
+        setFilters(p);
         for (int b = 0; b < 3; ++b) changed = changed || p.decay[b] != lastDecay[b];
         for (int b = 0; b < 2; ++b) changed = changed || p.crossover[b] != lastCross[b];
         if (!changed) return;
@@ -334,7 +427,7 @@ private:
         // Lengths from 0.5 to 1.5 times the mean, unevenly spaced, each the nearest prime (so no two
         // lines share a period).
         for (int j = 0; j < N; ++j) {
-            const double r = 0.5 + (j + 0.45 * std::sin(1.7 * j + 0.3)) / (N - 1);
+            const double r = 0.5 + (j + 0.45 * std::sin(1.7 * j + 0.3 + 1.1 * seed)) / (N - 1);
             auto n = static_cast<uint32_t>(std::max(2.0, std::round(mean * r)));
             while (!isPrime(n)) ++n;
             targetLength[j] = n;

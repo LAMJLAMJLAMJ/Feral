@@ -234,7 +234,12 @@ final class Engine {
             if let spatial {
                 let rooms = scene.roomConfigs()
                 if rooms.count == spatial.config.rooms.count {
-                    spatial.update(rooms: rooms)
+                    spatial.update(rooms: rooms, master: scene.mix.masterGain)
+                    // A room's Close / Far curve sets its sources' tail sends.
+                    for i in scene.show.sources.indices where i < spatial.sources.count {
+                        let c = scene.sourceConfig(scene.show.sources[i])
+                        if c != spatial.sources[i] { spatial.update(source: i, to: c) }
+                    }
                     try core.publish(spatial.makeState())
                 } else {
                     try publishLayout(fadeFrames: 0, quiet: true)
@@ -471,6 +476,7 @@ final class Engine {
         for i in fades.indices {
             fades[i].fade.remove(taken)
             fades[i].fade.removeRooms(takenRooms)
+            if fade.mixPart != nil { fades[i].fade.removeMix() }
         }
         fades.removeAll { $0.fade.isEmpty && $0.followCue == nil }
         fades.append(RunningFade(fade: fade, started: Date(), followCue: followCue))
@@ -490,11 +496,13 @@ final class Engine {
         let now = Date()
         var updates: [SourceUpdate] = []
         var roomUpdates: [RoomValues] = []
+        var mix: Mix?
         var finished: [RunningFade] = []
         for f in fades {
             let elapsed = now.timeIntervalSince(f.started)
             updates += f.fade.updates(at: elapsed)
             roomUpdates += f.fade.roomUpdates(at: elapsed)
+            if let m = f.fade.mixUpdate(at: elapsed) { mix = m }
             if f.fade.isFinished(at: elapsed) { finished.append(f) }
         }
         fades.removeAll { f in f.fade.isFinished(at: now.timeIntervalSince(f.started)) }
@@ -503,6 +511,9 @@ final class Engine {
         }
         if !roomUpdates.isEmpty {
             do { try apply(.updateRooms(updates: roomUpdates), origin: "fade") } catch { log("fade: \(error)") }
+        }
+        if let mix {
+            do { try apply(.setMix(mix: mix), origin: "fade") } catch { log("fade: \(error)") }
         }
         if fades.isEmpty {
             fadeTimer?.cancel()
@@ -592,7 +603,7 @@ final class Engine {
                 clientNames[client] = name
                 log("control: \(name) connected")
             case .apply(let command):
-                takeOver(command.touchedSources, rooms: command.touchedRooms)
+                takeOver(command.touchedSources, rooms: command.touchedRooms, mix: command.touchesMix)
                 try apply(command, origin: origin)
                 // A move from the app or feral-cli hands the source back to cues: the newest owner wins.
                 if case .updateSources(let updates) = command {
@@ -786,12 +797,13 @@ final class Engine {
     }
 
     /// Stops any fade on sources something is setting directly.
-    private func takeOver(_ sources: [UUID], rooms: [UUID] = []) {
+    private func takeOver(_ sources: [UUID], rooms: [UUID] = [], mix: Bool = false) {
         let touched = Set(sources), touchedRooms = Set(rooms)
-        guard !touched.isEmpty || !touchedRooms.isEmpty else { return }
+        guard !touched.isEmpty || !touchedRooms.isEmpty || mix else { return }
         for i in fades.indices {
             fades[i].fade.remove(touched)
             fades[i].fade.removeRooms(touchedRooms)
+            if mix { fades[i].fade.removeMix() }
         }
     }
 
@@ -970,7 +982,7 @@ final class Engine {
                 case .save:
                     try save()
                 case .apply(let command):
-                    takeOver(command.touchedSources, rooms: command.touchedRooms)
+                    takeOver(command.touchedSources, rooms: command.touchedRooms, mix: command.touchesMix)
                     try apply(command, origin: origin)
                     log("\(origin): \(describe(command))")
                 case .update(let updates, let owner):
@@ -1069,6 +1081,9 @@ final class Engine {
             return String(format: "set the motion tempo to %.1f BPM, clock %@, %d timecode trigger(s)", tempo.bpm, tempo.sync.label, triggers.count)
         case .updateRooms(let u): return "changed \(u.count) room(s)"
         case .setEarlyMute(let m): return m ? "muted the Early Matrix" : "unmuted the Early Matrix"
+        case .setMix(let m):
+            return String(format: "set Master %.1f dB%@, Reverb %.1f dB%@", m.masterDB, m.masterMute ? " (muted)" : "",
+                          m.reverbDB, m.reverbMute ? " (muted)" : "")
         case .setAudience(let a): return "set \(a.count) audience area(s)"
         case .setSpeakerSet(let s): return "set speaker set \(s.label)"
         case .removeSpeakerSet: return "removed a speaker set"

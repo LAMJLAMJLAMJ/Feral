@@ -36,6 +36,8 @@ public struct SnapshotFade {
 
     /// The rooms it fades (when the snapshot stores rooms).
     public private(set) var roomParts: [RoomPart]
+    /// The Master and Reverb faders (when the snapshot stores them).
+    public private(set) var mixPart: (from: Mix, to: Mix)?
     public let seconds: Double
     public let curve: FadeCurve
     public let snapshot: UUID
@@ -58,13 +60,24 @@ public struct SnapshotFade {
             guard let r = state.room(stored.id) else { return nil }
             return RoomPart(id: r.id, from: RoomValues(r), to: stored)
         }
+        mixPart = snapshot.mix.map { (state.mix, $0) }
+    }
+
+    /// Stops fading the Master and Reverb faders (something else set them).
+    public mutating func removeMix() { mixPart = nil }
+
+    /// The faders `elapsed` seconds into the fade (none: it doesn't fade them).
+    public func mixUpdate(at elapsed: Double) -> Mix? {
+        guard let m = mixPart else { return nil }
+        let t = seconds <= 0 ? 1 : curve.apply(elapsed / seconds)
+        return m.from.fading(to: m.to, at: t)
     }
 
     /// The rooms it fades.
     public var rooms: [UUID] { roomParts.map(\.id) }
 
     /// Nothing left to fade.
-    public var isEmpty: Bool { parts.isEmpty && roomParts.isEmpty }
+    public var isEmpty: Bool { parts.isEmpty && roomParts.isEmpty && mixPart == nil }
 
     /// Stops fading these rooms (something else set them).
     public mutating func removeRooms(_ ids: Set<UUID>) {

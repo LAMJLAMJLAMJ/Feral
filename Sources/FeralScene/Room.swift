@@ -9,7 +9,9 @@ import Foundation
 /// A room of the reverb.
 public struct Room: Codable, Equatable, Identifiable {
     /// The most rooms a show can have (the render core runs up to this many).
-    public static let maxRooms = Int(FERAL_MAX_ROOMS)
+    public static let maxRooms = 4
+    /// The core rooms a show room runs as: its shaping zones around the listener.
+    public static let zones = Int(FERAL_ROOM_ZONES)
 
     public var id: UUID
     public var number: Int
@@ -45,6 +47,8 @@ public struct Room: Codable, Equatable, Identifiable {
     public var speakers: [UUID]
     /// "#RRGGBB" for the app; none picks one from the number.
     public var colour: String?
+    /// The late layer's controls (L-ISA style): level with distance, onset, filters, shaping.
+    public var late: LateSettings = LateSettings()
 
     public init(id: UUID = UUID(), number: Int, name: String, mute: Bool = false, width: Double = 20, depth: Double = 25,
                 height: Double = 10, centre: Position? = nil, decayS: Double = 2, lowDecay: Double = 1.2,
@@ -60,7 +64,7 @@ public struct Room: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, mute, width, depth, height, centre, decayS, lowDecay, highDecay, predelayMS, levelDB, earlyDB,
-             absorption, diffusion, modulation, useSpeakerSubset, speakers, colour
+             absorption, diffusion, modulation, useSpeakerSubset, speakers, colour, late
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,10 +90,17 @@ public struct Room: Codable, Equatable, Identifiable {
         useSpeakerSubset = try c.decodeIfPresent(Bool.self, forKey: .useSpeakerSubset) ?? false
         speakers = try c.decodeIfPresent([UUID].self, forKey: .speakers) ?? []
         colour = try c.decodeIfPresent(String.self, forKey: .colour)
+        late = try c.decodeIfPresent(LateSettings.self, forKey: .late) ?? LateSettings()
     }
 
     /// "1 Hall".
     public var label: String { "\(number) \(name)" }
+
+    /// The mean free path's travel time at 20 °C (4 V / S over c), which sets the tail's density.
+    public var meanFreeTime: Double {
+        let volume = width * depth * height, surface = 2 * (width * depth + width * height + depth * height)
+        return surface > 0 ? 4 * volume / surface / 343 : 0.02
+    }
 
     /// Ready-made rooms, from a small studio to a cathedral.
     public enum Preset: String, CaseIterable, Codable {
@@ -136,6 +147,113 @@ public struct Room: Codable, Equatable, Identifiable {
         try within(diffusion, 0...1, "diffusion")
         try within(modulation, 0...1, "modulation")
         if let c = centre { guard c.x.isFinite, c.y.isFinite, c.z.isFinite else { throw ConfigError("room \(label): centre must be finite") } }
+        try late.check("room \(label)")
+    }
+}
+
+/// A room's late layer, as on L-ISA's Room Engine. Every control is for the ordinary sources'
+/// tail, except the filters, which shape everything the room plays (room mics' lines too).
+public struct LateSettings: Codable, Equatable {
+    /// Level with distance. Off: the tail send drops by half the source's distance modelling (as
+    /// before). On: the tail is `closeDB` with the source at the listener and `farDB` at `farM`
+    /// (and beyond), along a curve set by `linearity`, whatever the source's distance modelling.
+    public var distance: Bool
+    public var closeDB: Double
+    public var farDB: Double
+    /// Metres for "far" (100 %); none: the room's farthest speaker from the listener.
+    public var farM: Double?
+    /// 0 to 1: the curve from close to far. 0.5 is a straight line in dB; below it most of the change
+    /// comes early (near the listener), above it late.
+    public var linearity: Double
+    /// Dry at the listener: the tail fades in up to a quarter of the far distance, then follows the curve.
+    public var fadeIn: Bool
+    /// The tail's build-up in ms (0: at once). Auto follows the room's size.
+    public var onsetMS: Double
+    public var onsetAuto: Bool
+    /// High-pass and low-pass on the tail in Hz (0: off).
+    public var hpfHz: Double
+    public var lpfHz: Double
+    /// -1 to 1. Gain shaping: above 0 the tail gathers round the source's direction (up to 12 dB
+    /// towards it and 12 dB down opposite at 1), below 0 it moves away from it.
+    public var gainShape: Double
+    /// -1 to 1. Delay shaping: above 0 the tail arrives later away from the source (up to 3 times the
+    /// room's usual delay opposite it at 1), below 0 later towards it.
+    public var delayShape: Double
+
+    public init(distance: Bool = false, closeDB: Double = 0, farDB: Double = -6, farM: Double? = nil, linearity: Double = 0.5,
+                fadeIn: Bool = false, onsetMS: Double = 0, onsetAuto: Bool = false, hpfHz: Double = 0, lpfHz: Double = 0,
+                gainShape: Double = 0, delayShape: Double = 0) {
+        self.distance = distance; self.closeDB = closeDB; self.farDB = farDB; self.farM = farM; self.linearity = linearity
+        self.fadeIn = fadeIn; self.onsetMS = onsetMS; self.onsetAuto = onsetAuto; self.hpfHz = hpfHz; self.lpfHz = lpfHz
+        self.gainShape = gainShape; self.delayShape = delayShape
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case distance, closeDB, farDB, farM, linearity, fadeIn, onsetMS, onsetAuto, hpfHz, lpfHz, gainShape, delayShape
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = LateSettings()
+        distance = try c.decodeIfPresent(Bool.self, forKey: .distance) ?? d.distance
+        closeDB = try c.decodeIfPresent(Double.self, forKey: .closeDB) ?? d.closeDB
+        farDB = try c.decodeIfPresent(Double.self, forKey: .farDB) ?? d.farDB
+        farM = try c.decodeIfPresent(Double.self, forKey: .farM)
+        linearity = try c.decodeIfPresent(Double.self, forKey: .linearity) ?? d.linearity
+        fadeIn = try c.decodeIfPresent(Bool.self, forKey: .fadeIn) ?? d.fadeIn
+        onsetMS = try c.decodeIfPresent(Double.self, forKey: .onsetMS) ?? d.onsetMS
+        onsetAuto = try c.decodeIfPresent(Bool.self, forKey: .onsetAuto) ?? d.onsetAuto
+        hpfHz = try c.decodeIfPresent(Double.self, forKey: .hpfHz) ?? d.hpfHz
+        lpfHz = try c.decodeIfPresent(Double.self, forKey: .lpfHz) ?? d.lpfHz
+        gainShape = try c.decodeIfPresent(Double.self, forKey: .gainShape) ?? d.gainShape
+        delayShape = try c.decodeIfPresent(Double.self, forKey: .delayShape) ?? d.delayShape
+    }
+
+    func check(_ context: String) throws {
+        func within(_ v: Double, _ r: ClosedRange<Double>, _ what: String) throws {
+            guard v.isFinite, r.contains(v) else { throw ConfigError("\(context): \(what) must be from \(r.lowerBound) to \(r.upperBound)") }
+        }
+        try within(closeDB, -60...12, "the late close level (dB)")
+        try within(farDB, -60...12, "the late far level (dB)")
+        if let f = farM { try within(f, 1...500, "the far distance (m)") }
+        try within(linearity, 0...1, "linearity")
+        try within(onsetMS, 0...400, "onset (ms)")
+        try within(hpfHz, 0...2000, "the late high-pass (Hz, 0 off)")
+        try within(lpfHz, 0...20000, "the late low-pass (Hz, 0 off)")
+        try within(gainShape, -1...1, "gain shaping")
+        try within(delayShape, -1...1, "delay shaping")
+    }
+
+    /// The tail's level offset in dB for a source `metres` from the listener when far is `far` metres
+    /// (none: distance is off; nil return means silent).
+    public func levelDB(at metres: Double, far: Double) -> Double? {
+        let x = far > 0 ? min(max(metres / far, 0), 1) : 1
+        let exponent = pow(4, 2 * linearity - 1)
+        var db = closeDB + (farDB - closeDB) * pow(x, exponent)
+        if fadeIn && x < 0.25 {
+            // Smoothly up from silence to the curve at a quarter of the way.
+            let u = x / 0.25
+            let g = u * u * (3 - 2 * u)
+            guard g > 1e-4 else { return nil }
+            db += 20 * log10(g)
+        }
+        return db
+    }
+
+    /// The onset the room uses, in ms: auto is about the room's mean free time (45 ms for 20 000 m³).
+    public func onset(meanFreeTime: Double) -> Double { onsetAuto ? min(400, 0.85 * meanFreeTime * 1000) : onsetMS }
+
+    /// A fraction `t` of the way to `b` (numbers in a straight line, switches at the end).
+    func fading(to b: LateSettings, at t: Double) -> LateSettings {
+        if t >= 1 { return b }
+        func lerp(_ x: Double, _ y: Double) -> Double { x + (y - x) * t }
+        var v = self
+        v.closeDB = lerp(closeDB, b.closeDB); v.farDB = lerp(farDB, b.farDB); v.linearity = lerp(linearity, b.linearity)
+        if let a = farM, let c = b.farM { v.farM = lerp(a, c) }
+        v.onsetMS = lerp(onsetMS, b.onsetMS)
+        v.hpfHz = lerp(hpfHz, b.hpfHz); v.lpfHz = lerp(lpfHz, b.lpfHz)
+        v.gainShape = lerp(gainShape, b.gainShape); v.delayShape = lerp(delayShape, b.delayShape)
+        return v
     }
 }
 
@@ -218,6 +336,13 @@ public struct RoomConfig: Equatable {
     public var speakers: [Int]
     /// The listening point reflections are panned and timed from.
     public var listener: Position
+    /// The late layer's controls.
+    public var late = LateSettings()
+    /// The Reverb fader (linear): the room's output and reflections, or, in a room that room mics
+    /// feed, the ordinary sources' sends into it.
+    public var reverbGain = 1.0
+    /// The direction the listener faces (degrees, as Listener.facing): the shaping zones' front.
+    public var facing = 180.0
 
     public init(name: String, on: Bool = true, low: Position, high: Position, decayS: Double = 2, lowDecay: Double = 1.2,
                 highDecay: Double = 0.6, predelayMS: Double = 0, levelDB: Double = -6, earlyDB: Double = 0,

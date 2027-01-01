@@ -65,6 +65,7 @@ struct feral_state {
     std::vector<float> roomSend;
     /// Per room and input, the line its send goes straight into, or -1 for the summed input.
     std::vector<int8_t> roomSendLine;
+    std::vector<float> roomSendDelay;   // per room x input, samples
     /// Per input its reflections; empty when no input has any.
     std::vector<feral::Reflections> reflections;
     /// True when any room is on or any input has reflections (worked out by finish).
