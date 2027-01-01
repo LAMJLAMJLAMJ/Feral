@@ -91,6 +91,11 @@ final class Engine {
 
     // Motion clips, their clock and timecode
     private var motion: MotionRunner!
+
+    // Room calibration
+    private let calibration = CalibrationSession()
+    private var calibrationTimer: DispatchSourceTimer?
+    private let analysisQueue = DispatchQueue(label: "feral.calibration", qos: .userInitiated)
     private var hrirCache: (path: String, rate: Double, set: HRIRSet)?
 
     init(options: Options, config: EngineConfig) {
@@ -653,11 +658,100 @@ final class Engine {
                 broadcastStatus()
             case .motion(let action):
                 try motion.perform(action, origin: origin)
+            case .calibrate(let action):
+                try calibrate(action, origin: origin, client: client)
             }
         } catch {
             server?.send(.error(message: "\(error)"), to: client)
         }
     }
+
+    // MARK: - Room calibration
+
+    private func calibrate(_ action: CalibrationAction, origin: String, client: ControlServer.ClientID) throws {
+        switch action {
+        case .status:
+            server?.send(.calibration(status: calibration.status), to: client)
+            return
+        case .cancel:
+            if calibration.busy { log("calibration: \(origin) cancelled \(calibration.status.step?.title ?? "listening")") }
+            calibration.cancel(core: core)
+        case .run(let step, let options):
+            try calibration.begin(step, options: options, state: scene, config: renderConfig, core: core)
+            log("calibration: \(origin) started \(step.title) (\(calibration.status.jobCount) measurement(s), sweeps at "
+                + "\(Int(options.levelDB)) dBFS over \(options.seconds) s\(options.apply ? "" : ", not applied"))")
+        case .listen(let mic, let seconds):
+            try calibration.listen(mic: mic, seconds: seconds, state: scene, config: renderConfig, core: core)
+            if let mic, let s = scene.show.sources.first(where: { $0.id == mic }) { log("calibration: \(origin) listening to \(s.label)'s reverb") }
+        }
+        broadcastCalibration()
+        startCalibrationTimer()
+    }
+
+    private func startCalibrationTimer() {
+        guard calibrationTimer == nil, calibration.busy else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 0.05, repeating: 0.05)
+        var ticks = 0
+        t.setEventHandler { [weak self] in
+            guard let self else { return }
+            ticks += 1
+            pollCalibration(send: ticks % 4 == 0)
+        }
+        t.resume()
+        calibrationTimer = t
+    }
+
+    private func pollCalibration(send: Bool) {
+        let step = calibration.status.step
+        do {
+            switch try calibration.poll(core: core) {
+            case .running:
+                if send { broadcastCalibration() }
+            case .finishedListening:
+                stopCalibrationTimer()
+                broadcastCalibration()
+            case .analyse:
+                stopCalibrationTimer()
+                broadcastCalibration()
+                let work = calibration.analysis()
+                analysisQueue.async { [weak self] in
+                    let result = Result { try work() }
+                    self?.queue.async { self?.finishCalibration(result, step: step) }
+                }
+            }
+        } catch {
+            stopCalibrationTimer()
+            calibration.fail(error, core: core)
+            log("calibration: \(step?.title ?? "listen") failed: \(error)")
+            broadcastCalibration()
+        }
+    }
+
+    private func finishCalibration(_ result: Result<(CalibrationReport, [Command], CalibrationMemory), Error>, step: CalibrationStep?) {
+        calibration.finish(result)
+        switch result {
+        case .success(let (report, commands, _)):
+            log("calibration: \(report.step.title) finished")
+            for line in report.lines { log("  \(line)") }
+            if report.applied {
+                for c in commands {
+                    do { try apply(c, origin: "calibration") } catch { log("calibration: could not apply \(describe(c)): \(error)") }
+                }
+                if !commands.isEmpty { log("calibration: applied \(commands.count) change(s) to the show") }
+            }
+        case .failure(let error):
+            log("calibration: \(step?.title ?? "step") failed: \(error)")
+        }
+        broadcastCalibration()
+    }
+
+    private func stopCalibrationTimer() {
+        calibrationTimer?.cancel()
+        calibrationTimer = nil
+    }
+
+    private func broadcastCalibration() { server?.broadcast(.calibration(status: calibration.status)) }
 
     // MARK: - The audio device
 
@@ -1084,6 +1178,10 @@ final class Engine {
         case .setMix(let m):
             return String(format: "set Master %.1f dB%@, Reverb %.1f dB%@", m.masterDB, m.masterMute ? " (muted)" : "",
                           m.reverbDB, m.reverbMute ? " (muted)" : "")
+        case .setCalibration(let c):
+            guard let c else { return "cleared the calibration" }
+            return String(format: "set the calibration: mic gain %.1f dB, %d feedback and %d preset EQ band(s)%@", c.micGainDB,
+                          c.feedbackEQ.count, c.signatureEQ.count, c.locked ? ", locked" : "")
         case .setAudience(let a): return "set \(a.count) audience area(s)"
         case .setSpeakerSet(let s): return "set speaker set \(s.label)"
         case .removeSpeakerSet: return "removed a speaker set"

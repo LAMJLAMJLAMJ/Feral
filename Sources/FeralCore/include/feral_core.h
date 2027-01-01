@@ -137,6 +137,10 @@ typedef struct feral_comp_band {
 /// Filter sections on a gate's key (detector) signal: a high-pass and a low-pass.
 #define FERAL_GATE_KEY_SECTIONS 2
 
+/// EQ sections on each of a mic's two buses (feral_input_params.buses): L-Acoustics' calibration
+/// uses 4 for flattening, 8 shared against feedback and 4 shared for the room presets.
+#define FERAL_BUS_EQ_BANDS 16
+
 /// One input's processing before it reaches any tap or its delay line: delay, trim and polarity,
 /// a gate or expander, EQ, then a compressor.
 typedef struct feral_input_params {
@@ -180,6 +184,15 @@ typedef struct feral_input_params {
     /// Another input (from 0) whose level also drives this compressor, so a stereo pair is compressed
     /// alike; -1 for none. Give the two inputs the same parameters and link them to each other.
     int link;
+    /// Non-zero splits the processed input into two buses (an active acoustics mic's Early and Late
+    /// buses, as a P1 feeds L-ISA): the Early bus (early_eq, then early_gain) is what the input's
+    /// taps and delay line carry; the Late bus (late_eq, then late_gain) is what its room sends
+    /// carry. Gains are linear and ramp over one buffer; coefficient changes interpolate over one.
+    int buses;
+    float early_gain;
+    float late_gain;
+    feral_biquad early_eq[FERAL_BUS_EQ_BANDS];
+    feral_biquad late_eq[FERAL_BUS_EQ_BANDS];
 } feral_input_params;
 
 /// An input with no processing: flat EQ, no compressor, no link.
@@ -341,6 +354,8 @@ void feral_core_read_band_reduction(feral_core *core, float *reduction_db, int i
 #define FERAL_ROOM_MAX_LINE 0.1
 /// The wall filter's sections on each input's reflections.
 #define FERAL_REFLECTION_FILTER 2
+/// The longest cluster, in seconds.
+#define FERAL_ROOM_MAX_CLUSTER 0.3
 
 typedef struct feral_room_params {
     /// Non-zero runs the room. A room that is off is silent and costs nothing; turning it on starts
@@ -379,6 +394,17 @@ typedef struct feral_room_params {
     /// Varies the input signs, line lengths and wander, so rooms with the same settings (a room's
     /// shaping zones) are decorrelated. 0 is the original pattern.
     int seed;
+    /// The late tail's level (linear, 1 as it was); the cluster's is separate.
+    float late;
+    /// The cluster (L-ISA's bridge between early reflections and the late tail): per line, taps of
+    /// the room's input spread over cluster_span samples after the pre-delay, denser as time goes
+    /// on, played out with the line. Linear level, 0 off. Its energy is the input's at 1.
+    float cluster;
+    /// Samples the cluster's taps spread over (up to FERAL_ROOM_MAX_CLUSTER seconds); a bigger
+    /// virtual room has a longer one.
+    float cluster_span;
+    /// 0 to 1: 0 keeps the cluster's taps distinct, 1 smears each through all-passes.
+    float cluster_diffusion;
 } feral_room_params;
 
 /// A room with a 2 s decay at the given rate, 20 ms lines, 177 Hz and 5657 Hz crossovers, no
@@ -503,6 +529,55 @@ int feral_core_venue_mics(const feral_core *core);
 
 /// Reads the counters. When reset_max_load is non-zero, max_load starts again from 0.
 void feral_core_get_stats(feral_core *core, feral_core_stats *stats, int reset_max_load);
+
+// MARK: Measurement (active acoustics calibration)
+//
+// A measurement plays a signal (a sweep) into one output or in place of one input, and records
+// chosen inputs (as they arrive: the card's, or the virtual venue's mics) sample-aligned with it,
+// while the rest of the show keeps running, except what the measurement silences. The control
+// side makes one, hands it to the core, polls feral_measure_done, reads the recordings, and hands
+// it back with feral_core_stop_measure before destroying it.
+
+typedef struct feral_measure feral_measure;
+
+/// A measurement of record_frames samples (at least signal_frames) playing `signal`. Null when a
+/// size is out of range or memory runs out.
+feral_measure *feral_measure_create(const float *signal, int signal_frames, int record_frames);
+void feral_measure_destroy(feral_measure *measure);
+/// The signal goes into this output (from 0), after its processing. Returns 0 or -1.
+int feral_measure_play_output(feral_measure *measure, int output);
+/// The signal replaces this input (from 0) before its processing, so its buses, taps and sends all
+/// carry it. Returns 0 or -1.
+int feral_measure_play_input(feral_measure *measure, int input);
+/// Records this input (from 0); returns its slot (from 0), or -1.
+int feral_measure_record(feral_measure *measure, int input);
+/// Silences this input (from 0) while measuring (the other room mics, to open the loop).
+int feral_measure_mute_input(feral_measure *measure, int input);
+/// Scales every input's Early and Late bus gains while measuring (1 and 1 leave them; 0 mutes).
+void feral_measure_set_buses(feral_measure *measure, float early, float late);
+/// Non-zero silences every output but the signal's own.
+void feral_measure_set_quiet(feral_measure *measure, int quiet);
+/// Samples recorded so far.
+int feral_measure_progress(const feral_measure *measure);
+/// Non-zero once every sample is recorded.
+int feral_measure_done(const feral_measure *measure);
+/// Copies up to `frames` samples of a slot's recording into out; returns how many.
+int feral_measure_read(const feral_measure *measure, int slot, float *out, int frames);
+
+/// Starts a measurement on the next buffer (replacing any other). Returns 0, or -1 for none.
+int feral_core_start_measure(feral_core *core, feral_measure *measure);
+/// Stops it and waits (up to a second) until the audio thread lets go of it. Returns 0 when it is
+/// free to destroy, -1 if the audio thread still held it (leave it, rather than free it).
+int feral_core_stop_measure(feral_core *core, feral_measure *measure);
+
+/// Writes an exponential sine sweep from f0 to f1 Hz (Farina), faded in and out, peak 1.
+void feral_log_sweep(float *out, int frames, double sample_rate, double f0, double f1);
+/// In-place complex FFT of n points (a power of two); inverse scales by 1/n. Returns 0 or -1.
+int feral_fft(double *re, double *im, int n, int inverse);
+/// The impulse response from a recording of a signal: ir = IFFT(R S* / (|S|^2 + eps)), its first
+/// ir_frames samples. Returns 0 or -1.
+int feral_deconvolve(const float *recorded, int recorded_frames, const float *signal, int signal_frames, float *ir,
+                     int ir_frames);
 
 #ifdef __cplusplus
 }

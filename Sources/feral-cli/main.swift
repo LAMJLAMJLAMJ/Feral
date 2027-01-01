@@ -5,6 +5,8 @@
 //   feral-cli bench                                 time the render core at 128 x 128, with and without reverb
 //   feral-cli taps    [--config PATH]               every source's gain and delay per speaker
 //   feral-cli acoustics [--config PATH]             the room mics and their loop gain (active acoustics)
+//   feral-cli design [--config PATH]                the Ambiance design checks (mic and speaker placement)
+//   feral-cli calibrate [STEP | all | listen MIC | cancel]   the room calibration on the running engine
 //   feral-cli impulse [--config PATH] [--source N]  render an impulse and measure what each output gets
 //   feral-cli render  [--config PATH] [IN.wav] OUT.wav [--seconds S] [--tail S]
 //   feral-cli show import OUT.feralshow [--config PATH]   make a show from engine.json's layout keys
@@ -315,6 +317,16 @@ case "layout":
 case "audience":
     runAudienceCommand(files)
 
+case "design":
+    runDesignCommand()
+
+case "calibrate":
+    #if canImport(Network)
+    runCalibrateCommand(files)
+    #else
+    fail("talking to the engine needs macOS")
+    #endif
+
 case "motion":
     #if canImport(Network)
     runMotionCommand(files)
@@ -341,6 +353,8 @@ default:
                                                       render a file (or the test signal) to a multichannel WAV
     feral-cli show import OUT.feralshow               make a show from engine.json's speakers, groups and sources
     feral-cli show info [PATH.feralshow]              what a show holds (default: engine.json's show)
+    feral-cli design                                  the Ambiance design checks: mics and speakers against the
+                                                      room's critical distance, speaker spacing, reverb coverage
 
     The running engine:
     feral-cli status                                  the show, the current and next cue, the audio device
@@ -358,6 +372,10 @@ default:
                                                       all: every channel, not only the ones the show uses
     feral-cli monitor [--seconds S]                   every OSC and MIDI message the engine gets, and what it did
     feral-cli device [NAME]                           the audio devices on the engine's Mac, or switch the engine to one
+    feral-cli calibrate                               the calibration steps and their last reports
+    feral-cli calibrate STEP [level=DB] [--seconds S] [dry]   run a step (preset, room, transfer, flatten-early,
+                                                      flatten-late, balance, feedback, verify, finish)
+    feral-cli calibrate all | listen MIC [--seconds S] | listen off | cancel
     feral-cli patch [in|out CHANNELS FIRST|none]      the patch between the sound card and Feral's inputs and outputs;
                                                       e.g. patch in 1-2 33 (Feral inputs 1-2 from card inputs 33-34)
 

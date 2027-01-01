@@ -102,6 +102,10 @@ public struct Source: Codable, Equatable, Identifiable {
     /// A room mic's Early Matrix row: its crosspoints straight to speakers, each with a gain and a
     /// delay and no reverb (L-ISA Ambiance's early layer). Empty for other sources.
     public var early: [EarlyPath] = []
+    /// A room mic's Early and Late buses (none: both at 0 dB and flat).
+    public var buses: MicBuses?
+    /// A room mic's role (none: room).
+    public var micRole: MicRole?
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, input: Int, position: Position, gainDB: Double = 0,
                 mute: Bool = false, width: Double = 0, colour: String? = nil, sends: [GroupSend] = [], lfeDB: Double? = nil,
@@ -116,7 +120,7 @@ public struct Source: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, input, position, gainDB, mute, width, colour, sends, lfeDB, eq, compressor, trimDB, invert, delayMS,
-             distance, reverb, gate, roomMic, early
+             distance, reverb, gate, roomMic, early, buses, micRole
     }
 
     public init(from decoder: Decoder) throws {
@@ -142,6 +146,8 @@ public struct Source: Codable, Equatable, Identifiable {
         gate = try c.decodeIfPresent(SourceGate.self, forKey: .gate)
         roomMic = try c.decodeIfPresent(Bool.self, forKey: .roomMic) ?? false
         early = try c.decodeIfPresent([EarlyPath].self, forKey: .early) ?? []
+        buses = try c.decodeIfPresent(MicBuses.self, forKey: .buses)
+        micRole = try c.decodeIfPresent(MicRole.self, forKey: .micRole)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -168,6 +174,8 @@ public struct Source: Codable, Equatable, Identifiable {
         // Left out when off, so shows without room mics stay as they were.
         if roomMic { try c.encode(roomMic, forKey: .roomMic) }
         if !early.isEmpty { try c.encode(early, forKey: .early) }
+        try c.encodeIfPresent(buses, forKey: .buses)
+        try c.encodeIfPresent(micRole, forKey: .micRole)
     }
 
     /// "12 Vox" or "12".
@@ -609,6 +617,8 @@ public struct Show: Codable, Equatable {
     public var earlyMute: Bool? = nil
     /// The Master and Reverb faders (left out of the file at their defaults).
     public var mix: Mix? = nil
+    /// Active acoustics calibration: the mics' shared EQs and gain, the lock, what was measured.
+    public var calibration: Calibration? = nil
 
     public init(name: String, sources: [Source] = [], groups: [SpeakerGroup] = [], snapshots: [Snapshot] = [],
                 cues: [Cue] = [], control: ControlSettings = ControlSettings(), rooms: [Room] = [],
@@ -621,7 +631,7 @@ public struct Show: Codable, Equatable {
         sourceGroups = []
     }
 
-    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms, motion, earlyMute, mix }
+    enum CodingKeys: String, CodingKey { case schema, name, sources, sourceGroups, groups, snapshots, cues, control, rooms, motion, earlyMute, mix, calibration }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -640,6 +650,7 @@ public struct Show: Codable, Equatable {
         motion = try c.decodeIfPresent(MotionSettings.self, forKey: .motion) ?? MotionSettings()
         earlyMute = try c.decodeIfPresent(Bool.self, forKey: .earlyMute)
         mix = try c.decodeIfPresent(Mix.self, forKey: .mix)
+        calibration = try c.decodeIfPresent(Calibration.self, forKey: .calibration)
         // Migrations from older schemas go here, oldest first.
         schema = showSchema
     }

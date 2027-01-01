@@ -49,6 +49,11 @@ public struct Room: Codable, Equatable, Identifiable {
     public var colour: String?
     /// The late layer's controls (L-ISA style): level with distance, onset, filters, shaping.
     public var late: LateSettings = LateSettings()
+    /// The cluster layer (L-ISA's bridge between early and late; off when none).
+    public var cluster: ClusterSettings?
+    /// Per-speaker trims on everything the room plays (its tail and cluster), in dB: evening the
+    /// reverb out over the audience, as Ambiance's calibration does. Speakers not listed play at 0.
+    public var trims: [SpeakerTrim] = []
 
     public init(id: UUID = UUID(), number: Int, name: String, mute: Bool = false, width: Double = 20, depth: Double = 25,
                 height: Double = 10, centre: Position? = nil, decayS: Double = 2, lowDecay: Double = 1.2,
@@ -64,7 +69,7 @@ public struct Room: Codable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, number, name, mute, width, depth, height, centre, decayS, lowDecay, highDecay, predelayMS, levelDB, earlyDB,
-             absorption, diffusion, modulation, useSpeakerSubset, speakers, colour, late
+             absorption, diffusion, modulation, useSpeakerSubset, speakers, colour, late, cluster, trims
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,7 +96,39 @@ public struct Room: Codable, Equatable, Identifiable {
         speakers = try c.decodeIfPresent([UUID].self, forKey: .speakers) ?? []
         colour = try c.decodeIfPresent(String.self, forKey: .colour)
         late = try c.decodeIfPresent(LateSettings.self, forKey: .late) ?? LateSettings()
+        cluster = try c.decodeIfPresent(ClusterSettings.self, forKey: .cluster)
+        trims = try c.decodeIfPresent([SpeakerTrim].self, forKey: .trims) ?? []
     }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(number, forKey: .number)
+        try c.encode(name, forKey: .name)
+        try c.encode(mute, forKey: .mute)
+        try c.encode(width, forKey: .width)
+        try c.encode(depth, forKey: .depth)
+        try c.encode(height, forKey: .height)
+        try c.encodeIfPresent(centre, forKey: .centre)
+        try c.encode(decayS, forKey: .decayS)
+        try c.encode(lowDecay, forKey: .lowDecay)
+        try c.encode(highDecay, forKey: .highDecay)
+        try c.encode(predelayMS, forKey: .predelayMS)
+        try c.encode(levelDB, forKey: .levelDB)
+        try c.encode(earlyDB, forKey: .earlyDB)
+        try c.encode(absorption, forKey: .absorption)
+        try c.encode(diffusion, forKey: .diffusion)
+        try c.encode(modulation, forKey: .modulation)
+        try c.encode(useSpeakerSubset, forKey: .useSpeakerSubset)
+        try c.encode(speakers, forKey: .speakers)
+        try c.encodeIfPresent(colour, forKey: .colour)
+        try c.encode(late, forKey: .late)
+        try c.encodeIfPresent(cluster, forKey: .cluster)
+        if !trims.isEmpty { try c.encode(trims, forKey: .trims) }
+    }
+
+    /// A speaker's trim in dB (0 when it has none).
+    public func trim(_ speaker: UUID) -> Double { trims.first { $0.speaker == speaker }?.dB ?? 0 }
 
     /// "1 Hall".
     public var label: String { "\(number) \(name)" }
@@ -148,6 +185,64 @@ public struct Room: Codable, Equatable, Identifiable {
         try within(modulation, 0...1, "modulation")
         if let c = centre { guard c.x.isFinite, c.y.isFinite, c.z.isFinite else { throw ConfigError("room \(label): centre must be finite") } }
         try late.check("room \(label)")
+        try cluster?.check("room \(label)")
+        for t in trims { try within(t.dB, -40...12, "a speaker trim (dB)") }
+    }
+}
+
+/// One speaker's trim in a room.
+public struct SpeakerTrim: Codable, Equatable, Hashable {
+    public var speaker: UUID
+    public var dB: Double
+
+    public init(speaker: UUID, dB: Double) { self.speaker = speaker; self.dB = dB }
+}
+
+/// A room's cluster layer, as on L-ISA's Room Engine: dense reflections between the early ones and
+/// the late tail, whose spacing follows a virtual room size. Ambiance's calibration keeps it 6 dB
+/// under the late tail.
+public struct ClusterSettings: Codable, Equatable {
+    /// Its level against the tail, in dB (-60 to +12).
+    public var gainDB: Double
+    /// The virtual room's volume in m³ (30 to 300 000); none: the room's own box.
+    public var volumeM3: Double?
+    /// 0 to 1: 0 keeps the reflections distinct, 1 smears them.
+    public var diffusion: Double
+
+    public init(gainDB: Double = -6, volumeM3: Double? = nil, diffusion: Double = 0) {
+        self.gainDB = gainDB; self.volumeM3 = volumeM3; self.diffusion = diffusion
+    }
+
+    enum CodingKeys: String, CodingKey { case gainDB, volumeM3, diffusion }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        gainDB = try c.decodeIfPresent(Double.self, forKey: .gainDB) ?? -6
+        volumeM3 = try c.decodeIfPresent(Double.self, forKey: .volumeM3)
+        diffusion = try c.decodeIfPresent(Double.self, forKey: .diffusion) ?? 0
+    }
+
+    func check(_ what: String) throws {
+        guard gainDB.isFinite, (-60...12).contains(gainDB) else { throw ConfigError("\(what): cluster gain must be from -60 to 12 dB") }
+        if let v = volumeM3 { guard v.isFinite, (30...300_000).contains(v) else { throw ConfigError("\(what): cluster volume must be from 30 to 300000 m³") } }
+        guard diffusion.isFinite, (0...1).contains(diffusion) else { throw ConfigError("\(what): cluster diffusion must be from 0 to 1") }
+    }
+
+    /// Seconds its reflections spread over for a volume: four mean free paths (4 V / S for a cube)
+    /// at the speed of sound, from 10 ms to FERAL_ROOM_MAX_CLUSTER.
+    public static func span(volumeM3 v: Double, speedOfSound c: Double = 343) -> Double {
+        let meanFreePath = 2.0 / 3.0 * Foundation.pow(max(v, 1), 1.0 / 3.0)
+        return min(max(4 * meanFreePath / c, 0.01), Double(FERAL_ROOM_MAX_CLUSTER))
+    }
+
+    /// These settings a fraction t of the way to b (levels in dB, the volume geometrically).
+    public func fading(to b: ClusterSettings, at t: Double) -> ClusterSettings {
+        if t >= 1 { return b }
+        var v = b
+        v.gainDB = gainDB + (b.gainDB - gainDB) * t
+        v.diffusion = diffusion + (b.diffusion - diffusion) * t
+        if let x = volumeM3, let y = b.volumeM3 { v.volumeM3 = x * Foundation.pow(y / x, t) }
+        return v
     }
 }
 
@@ -343,6 +438,10 @@ public struct RoomConfig: Equatable {
     public var reverbGain = 1.0
     /// The direction the listener faces (degrees, as Listener.facing): the shaping zones' front.
     public var facing = 180.0
+    /// The cluster layer (off when none) and the volume it takes when the settings give none.
+    public var cluster: ClusterSettings?
+    /// Trims in dB by output (from 1); outputs not listed play at 0.
+    public var trims: [Int: Double] = [:]
 
     public init(name: String, on: Bool = true, low: Position, high: Position, decayS: Double = 2, lowDecay: Double = 1.2,
                 highDecay: Double = 0.6, predelayMS: Double = 0, levelDB: Double = -6, earlyDB: Double = 0,

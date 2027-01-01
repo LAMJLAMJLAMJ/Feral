@@ -40,6 +40,12 @@ public final class OfflineRenderer {
         outputs.forEach { $0.deallocate() }
     }
 
+    /// Renders one buffer with every input silent, dropping the outputs (to drive a measurement).
+    public func renderSilentBuffer() {
+        for p in inputs { p.initialize(repeating: 0, count: frames) }
+        renderBuffer()
+    }
+
     private func renderBuffer() {
         let ins: [UnsafePointer<Float>?] = inputs.map { UnsafePointer($0) }
         let outs: [UnsafeMutablePointer<Float>?] = outputs

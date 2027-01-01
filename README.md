@@ -94,6 +94,34 @@ The estimate errs on the safe side: in the example show it says unstable about 2
 
 `micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, the report says ok up to about +8 dB, close at +10, over at +12 and unstable from +14; the simulation itself feeds back at about +16 (the first stage, with every mic summed into one input of the room, fed back at about +8). A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
 
+### Active acoustics: mic buses, Cluster, calibration and design checks
+
+These follow L-Acoustics' Ambiance design guide and calibration process (2025).
+
+- **Mic buses.** A room mic's inspector (**Mic buses**) splits it into an **Early** bus (feeding its Early Matrix) and a **Late** bus (feeding its room's tail), each with its own gain and up to 4 flattening EQ bands. Shared by both buses, from the calibration: up to 8 feedback EQ bands, 4 signature bands and the mic gain. Each bus runs 16 biquads in the core. The **Role** picker marks a mic as Room (in the hall, away from the performers) or Stage (near them), for the design checks.
+- **Cluster.** A room's inspector has a **Cluster** section: a dense burst of reflections built from what feeds the tail, spread over four mean free paths of a virtual room (its volume, or Auto for the room's box), with a gain against the tail (the guide starts at -6 dB) and a diffusion.
+- **Speaker trims.** A room's **Speaker trims** lift or lower its tail and cluster on each speaker (-12 to +6 dB), to even the reverb over the audience. The Early Matrix and the direct sound are not affected.
+- **Calibration.** **Window > Active Acoustics**, **Calibration** tab. Nine steps, each run by the engine through the real speakers and mics (sweeps at the chosen level and length):
+  1. **Preset:** the mic rooms at 0 dB, a 15 ms onset, the Cluster at -6 dB with no diffusion, filters off.
+  2. **Room:** a sweep from the stage speaker, recorded on the room mics: the room's passive RT (T20 at 500 Hz) and its direct-to-reverberant ratio. The RT sets the rooms' decay and the design checks.
+  3. **Transfer:** each speaker in turn, recorded on every mic: the speaker-by-mic matrix. Early crosspoints whose direct-to-reverberant ratio is over -3 dB are muted (the mic is too close to that speaker).
+  4. **Flatten Early** and 5. **Flatten Late:** a sweep in place of each mic, through its bus only. Each bus gets a gain so the diagonals sit within 3 dB, and 4 PEQ bands towards the target (flat to 500 Hz, then -2 dB per octave, 60 Hz to 6 kHz).
+  6. **Balance:** sets the Cluster 6 dB under the Late level.
+  7. **Feedback:** the whole open loop, mic to mic, with both buses on. Its largest eigenvalue per frequency shows where it would ring. 8 PEQ bands (60 Hz to 4 kHz) bring its peak-to-mean under 6 dB, and the mic gain is set so the loop sits 3 dB under instability.
+  8. **Verify:** measures the loop again and reports the margin.
+  9. **Finish:** locks the calibration. Locked, the buses and the calibration can't change until you **Unlock**.
+
+  **Run all** runs steps 1 to 8 in order and stops at the first failure. With **Apply** off, a step reports without changing the show. **Listen to** plays pink noise into one mic's Late bus, with the others muted, so you can hear each mic's reverb. Each step's report (lines, tables, curves) stays in the window and goes to the engine log. From Terminal: `feral-cli calibrate` (the steps and their reports), `feral-cli calibrate STEP [level=-30] [--seconds 3] [dry]`, `feral-cli calibrate all`, `feral-cli calibrate listen MIC`, `feral-cli calibrate cancel`.
+- **Design checks.** The **Design** tab (and `feral-cli design`, offline, from the show file) works out the room's critical distance r_c = 0.057·√(QV/T). V is the mic rooms' box; T is the measured RT, or 1 s until the Room step has run. It then checks:
+  - room mics at least r_c apart, and from the speakers they feed;
+  - room mics at least r_c at Q = 3 from the scene speakers and the audience;
+  - stage mics within r_c of a performer, 1.5 m apart, and clear of the scene speakers;
+  - each reverb speaker no further from its neighbour than from the nearest seat;
+  - the overheads (the top layer) trimmed about 2 dB over the surrounds;
+  - the reverb speakers' level spread over the audience areas' seats (aim under 3 dB, at most 5).
+
+On the virtual venue (`examples/virtual-venue.json`), Run all ends with the loop 3.0 dB under instability, and it stays stable.
+
 In the app, output groups are at the top of the **Speakers** list: the Group button (or right-click on speakers) makes one from the selected speakers, and its inspector sets the name, level, algorithm and the algorithm's settings, and ticks its speakers with a trim each. A group with no speakers yet (or VBAP with fewer than two) plays nothing until it has them, so a group can be built up a speaker at a time. A speaker's inspector ticks the groups it is in.
 
 ## Getting started on your Mac

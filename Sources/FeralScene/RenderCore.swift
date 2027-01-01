@@ -335,6 +335,12 @@ public struct RoomParams: Equatable {
     public var lpfHz = 0.0
     /// Decorrelates rooms with the same settings (a room's shaping zones).
     public var seed = 0
+    /// The late tail's level (linear).
+    public var late = 1.0
+    /// The cluster's level (linear, 0 off), the samples its taps spread over, and 0 to 1 diffusion.
+    public var cluster = 0.0
+    public var clusterSpan = 0.0
+    public var clusterDiffusion = 0.0
 
     public init(sampleRate: Double) { lineLength = 0.02 * sampleRate }
 
@@ -342,6 +348,7 @@ public struct RoomParams: Equatable {
         a.on == b.on && a.decay == b.decay && a.crossoverLowHz == b.crossoverLowHz && a.crossoverHighHz == b.crossoverHighHz
             && a.predelay == b.predelay && a.lineLength == b.lineLength && a.diffusion == b.diffusion && a.modulation == b.modulation
             && a.unitary == b.unitary && a.onset == b.onset && a.hpfHz == b.hpfHz && a.lpfHz == b.lpfHz && a.seed == b.seed
+            && a.late == b.late && a.cluster == b.cluster && a.clusterSpan == b.clusterSpan && a.clusterDiffusion == b.clusterDiffusion
     }
 
     var cValue: feral_room_params {
@@ -358,6 +365,10 @@ public struct RoomParams: Equatable {
         p.hpf = Float(hpfHz)
         p.lpf = Float(lpfHz)
         p.seed = Int32(seed)
+        p.late = Float(late)
+        p.cluster = Float(cluster)
+        if clusterSpan > 0 { p.cluster_span = Float(clusterSpan) }
+        p.cluster_diffusion = Float(clusterDiffusion)
         return p
     }
 }
@@ -398,6 +409,16 @@ public struct Biquad: Equatable {
         var c = feral_biquad()
         feral_biquad_design(band.type.code, band.hz, band.q ?? band.type.defaultQ, band.gainDB, sampleRate, &c)
         self.init(b0: c.b0, b1: c.b1, b2: c.b2, a1: c.a1, a2: c.a2)
+    }
+
+    /// The complex response at a frequency, as (re, im).
+    public func response(at hz: Double, sampleRate: Double) -> (re: Double, im: Double) {
+        let w = 2 * Double.pi * hz / sampleRate
+        let c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w)
+        let nr = Double(b0) + Double(b1) * c1 + Double(b2) * c2, ni = -(Double(b1) * s1 + Double(b2) * s2)
+        let dr = 1 + Double(a1) * c1 + Double(a2) * c2, di = -(Double(a1) * s1 + Double(a2) * s2)
+        let d = dr * dr + di * di
+        return ((nr * dr + ni * di) / d, (ni * dr - nr * di) / d)
     }
 
     /// The magnitude response in dB at a frequency.

@@ -296,6 +296,14 @@ public struct InputParams: Equatable {
     public var gateRelease: Float = 0
     public var gateHold: Float = 0
     public var gateKey: [Biquad] = []
+    /// A mic's Early and Late buses (see feral_input_params.buses): linear gains and up to
+    /// FERAL_BUS_EQ_BANDS sections each. Off for every other input.
+    public var buses = false
+    public var earlyGain: Float = 1
+    public var lateGain: Float = 1
+    public var earlyEQ: [Biquad] = []
+    public var lateEQ: [Biquad] = []
+    public static let busBands = Int(FERAL_BUS_EQ_BANDS)
 
     /// One multiband band: linear threshold (0 off), ratio, per-sample follower factors, linear gain.
     public struct Band: Equatable {
@@ -355,6 +363,7 @@ public struct InputParams: Equatable {
 
     public var isPlain: Bool {
         eq.allSatisfy { $0 == .flat } && threshold == 0 && makeup == 1 && !multiband && delay == 0 && trim == 1 && gateOpen == 0
+            && !buses
     }
 
     var cValue: feral_input_params {
@@ -390,6 +399,21 @@ public struct InputParams: Equatable {
         withUnsafeMutableBytes(of: &p.crossover) { raw in
             let sections = raw.bindMemory(to: feral_biquad.self)
             for (i, b) in crossover.prefix(Int(FERAL_CROSSOVER_SECTIONS)).enumerated() {
+                sections[i] = feral_biquad(b0: b.b0, b1: b.b1, b2: b.b2, a1: b.a1, a2: b.a2)
+            }
+        }
+        p.buses = buses ? 1 : 0
+        p.early_gain = earlyGain
+        p.late_gain = lateGain
+        withUnsafeMutableBytes(of: &p.early_eq) { raw in
+            let sections = raw.bindMemory(to: feral_biquad.self)
+            for (i, b) in earlyEQ.prefix(InputParams.busBands).enumerated() {
+                sections[i] = feral_biquad(b0: b.b0, b1: b.b1, b2: b.b2, a1: b.a1, a2: b.a2)
+            }
+        }
+        withUnsafeMutableBytes(of: &p.late_eq) { raw in
+            let sections = raw.bindMemory(to: feral_biquad.self)
+            for (i, b) in lateEQ.prefix(InputParams.busBands).enumerated() {
                 sections[i] = feral_biquad(b0: b.b0, b1: b.b1, b2: b.b2, a1: b.a1, a2: b.a2)
             }
         }

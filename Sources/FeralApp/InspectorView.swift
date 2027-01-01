@@ -333,6 +333,9 @@ struct SourceInspector: View {
                 }
                 .help("Delays the source (0 to 1000 ms; the slider goes to 200, type more) so the PA lands just after its sound on stage")
             }
+            if source.roomMic {
+                MicBusesSection(model: model, state: state, source: source)
+            }
             Section("Gate") {
                 LiveGateControls(model: model, meters: meters, source: source)
             }

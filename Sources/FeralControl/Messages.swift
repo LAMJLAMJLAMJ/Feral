@@ -58,6 +58,8 @@ public enum Request: Codable, Equatable {
     case listen(solo: [UUID], pfl: [UUID])
     /// Plays, stops, pauses or resumes motion clips and scenes, or the motion clock.
     case motion(action: MotionAction)
+    /// Runs, listens to or cancels the room calibration (answered with `calibration` events).
+    case calibrate(action: CalibrationAction)
 }
 
 /// One input's spectrum before and after its EQ and compressor: dB per point, the points spaced
@@ -319,6 +321,8 @@ public enum Event: Codable, Equatable {
     /// The motion clock and the clips playing: 10 times a second while anything plays or timecode
     /// runs, and whenever a clip starts or stops.
     case motion(status: MotionStatus)
+    /// The room calibration: to everyone, 5 times a second while it measures, and when a step ends.
+    case calibration(status: CalibrationStatus)
 }
 
 /// Newline-framed JSON.
@@ -360,6 +364,7 @@ public struct MirroredShow {
     public var state: ShowState?
     public var status: EngineStatus?
     public var motion: MotionStatus?
+    public var calibration: CalibrationStatus?
     public var seq = 0
 
     public init() {}
@@ -383,6 +388,8 @@ public struct MirroredShow {
             status = s
         case .motion(let m):
             motion = m
+        case .calibration(let c):
+            calibration = c
         case .error, .meters, .activity, .devices, .patch, .spectrum:
             break
         }

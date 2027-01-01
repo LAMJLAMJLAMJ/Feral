@@ -3,9 +3,9 @@ import FeralControl
 import FeralScene
 import SwiftUI
 
-/// Window > Active Acoustics (⌥⌘A): the room mics, what each one feeds, the Early Matrix, and the
+/// Window > Active Acoustics (⌥⌘A): the room mics, what each one feeds, the Early Matrix, the
 /// loop's gain against Poletti's stability limits, worked out by the engine (from the virtual venue
-/// for now) and live input levels from the meters.
+/// for now) and live input levels from the meters; the room calibration and the design checks.
 struct AcousticsView: View {
     @ObservedObject var model: EngineModel
     @State private var tab = Tab.overview
@@ -13,6 +13,8 @@ struct AcousticsView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "Mics and loop"
         case matrix = "Early Matrix"
+        case calibration = "Calibration"
+        case design = "Design"
         var id: String { rawValue }
     }
 
@@ -27,11 +29,13 @@ struct AcousticsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 520)
                 .padding(8)
                 switch tab {
                 case .overview: AcousticsMics(model: model, meters: model.meters, state: state, report: model.status?.acoustics)
                 case .matrix: EarlyMatrixView(model: model, state: state)
+                case .calibration: CalibrationPanel(model: model, state: state)
+                case .design: DesignPanel(state: state)
                 }
             }
         } else {
