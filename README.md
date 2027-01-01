@@ -314,7 +314,8 @@ The engine reads OSC on UDP port 9200 (`oscPort`) and MIDI from every MIDI sourc
 | `/feral/motion/track/{track}/stop`, `/pause`, `/resume` | | The clip a track plays |
 | `/feral/motion/play`, `/pause`, `/resume`, `/stop` | | The motion clock (play, pause), every paused clip (resume), every clip (stop) |
 | `/feral/motion/bpm`, `/speed` | BPM; multiple | The tempo, and every clip's speed |
-| `/feral/motion/clip/{track}/{row}/speed`, `/length`, `/centre`, `/size`, `/rotation`, `/tilt`, `/offset`, `/spacing`, `/glide` | numbers | A clip's settings while it plays (`/centre` x y z, `/size` width depth [height], metres) |
+| `/feral/motion/clip/{track}/{row}/speed`, `/length`, `/centre`, `/size`, `/rotation`, `/tilt`, `/offset`, `/spacing`, `/glide`, `/scatter`, `/fadeout` | numbers | A clip's settings while it plays (`/centre` x y z, `/size` width depth [height], metres) |
+| `/feral/motion/track/{track}/mute`, `/solo` | [0 or 1] | Mute or solo a track (no value: toggle). A muted track's clips play on but move nothing; while any track is solo, only solo tracks move |
 | `/feral/subscribe` | [port] ["adm"] | Send me every change, to this port (else the port the message came from), in ADM-OSC if asked |
 | `/feral/unsubscribe` | [port] | |
 | `/feral/ping` | anything | Answers `/feral/pong` with the same arguments |
@@ -394,7 +395,9 @@ The app shows who owns each source's position in its inspector, and the cue insp
 
 ## Motion: clips that move sources
 
-**Window > Motion** (⌥⌘T, or Motion in the toolbar) moves sources along paths, like a clip launcher. Each **track** (a column) moves a source, a few sources or a source group; each **scene** (a row) holds one clip per track, and its ▶ plays them all together. A clip is a shape (**circle**, **line**, **figure of eight**, **spiral**, **random wander**, a **drawn path**, or **follow** another source, later by a delay and mirrored if you like) with a centre, width, depth, rise (height), rotation and tilt, a length in seconds, beats or bars, a speed, a start point, a direction (forward, backward, there and back), round and round or once or a number of passes, and what happens next (stop, the next row's clip, the first, one at random, a given row). It glides onto its path from wherever its sources are, starts at once or on the next beat or bar, and with several sources spreads them along the path or keeps their shape. The plan under the grid draws every playing clip's path; the selected clip has handles to move (dot), size (square) and turn (ring) it, and a drawn path is drawn there with the mouse.
+**Window > Motion** (⌥⌘T, or Motion in the toolbar) moves sources along paths, like a clip launcher. Each **track** (a column) moves a source, a few sources or a source group; each **scene** (a row) holds one clip per track, and its ▶ plays them all together. A clip is a shape (**circle**, **line**, **figure of eight**, **spiral**, **random wander**, a **drawn path**, or **follow** another source, later by a delay and mirrored if you like) with a centre, width, depth, rise (height), rotation and tilt, a length in seconds, beats or bars, a speed, a start point, a direction (forward, backward, there and back), round and round or once or a number of passes, and what happens next (stop, the next row's clip, the first, one at random, a given row). It glides onto its path from wherever its sources are, starts at once or on the next beat or bar, and with several sources spreads them along the path (with **scatter** to move each off it its own way) or keeps their shape. The plan under the grid draws every playing clip's path; the selected clip has handles to move (dot), size (square) and turn (ring) it, a drawn path is drawn there with the mouse, and a double-click on a path plays or stops its clip.
+
+More shapes: **triangle** and **square** (round their corners), **wave** (a sine, triangle, saw or square wave across the clip's width, a number of waves long) and **swarm** (each source strays round a centre that wanders in the box; *spread* is how far, *jitter* how much faster). **Easing** slows the start, the end or both of each pass. **Fade in** is the glide onto the path; **fade out** glides the sources back to where they were before the clip when it stops (a second stop, or stop *now*, ends it at once). Each track has **M** (mute: its clips play on but move nothing; unmuted, the sources glide back onto the path) and **S** (solo: only solo tracks move). Each scene has play, pause and stop. **Copy** a clip from its menu and **paste** it in an empty cell, or drag a clip to another cell to move it (hold ⌥ to copy). With more than six tracks or rows a small map of the grid shows in the corner; click it to go there.
 
 The **engine** plays the clips, 50 times a second, so moves go on if the app quits. A playing clip owns its sources' positions (they show "motion" as their owner): snapshots and cues leave those positions alone, QLab or a drag in the app takes a source back (the clip lets go of it), and a cue with **Take sources back** stops the clips on its sources. A stopped clip hands its sources back to cues where they are.
 
@@ -414,6 +417,17 @@ swift run -c release feral-cli motion play scene 1      # both play (track 2 on 
 swift run -c release feral-cli motion                   # what plays, the clock, the tempo
 swift run -c release feral-cli motion bpm 90
 swift run -c release feral-cli motion stop              # every clip stops; the sources stay where they are
+```
+
+The newer shapes and settings:
+
+```sh
+swift run -c release feral-cli motion add swarm 1 2 track=3 row=2 size=10,8 spread=0.4 jitter=4
+swift run -c release feral-cli motion add waveshaper 1 track=1 row=2 size=12,3 wave=triangle cycles=3 ease=easeInOut fadeout=2
+swift run -c release feral-cli motion play scene 2
+swift run -c release feral-cli motion mute 3            # the swarm plays on, moving nothing; again to unmute
+swift run -c release feral-cli motion copy 1 2 to 3 4   # copy track 1 row 2 to track 3 row 4 (move: the same, moving it)
+swift run -c release feral-cli motion stop              # the wave glides home over 2 s
 ```
 
 MIDI timecode, as a show controller would send it:
