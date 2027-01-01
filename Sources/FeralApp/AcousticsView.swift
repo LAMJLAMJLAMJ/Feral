@@ -189,11 +189,13 @@ private struct EarlyMatrixView: View {
             .padding(.horizontal, 10)
             HStack(spacing: 10) {
                 Button("Fill from geometry") { for m in mics { model.setEarly(state.earlyFromGeometry(mic: m.id, fill: fill), of: m) } }
-                    .help("For every room mic: the nearest speakers beyond the minimum distance, at equal gains adding up to the level, each delayed so the early sound reaches every audience seat (or the listener) at least the pre-delay after the direct sound. Replaces each mic's crosspoints.")
+                    .help("For every room mic: the nearest speakers beyond the minimum distance, quieter the farther they are (Shading), together adding up to the level, each delayed so the early sound reaches every audience seat (or the listener) at least the pre-delay after the direct sound. Replaces each mic's crosspoints.")
                 number("Level", $fill.levelDB, "dB")
                 number("Pre-delay", $fill.predelayMS, "ms")
                 number("Min distance", $fill.minDistance, "m")
                 Stepper("Speakers \(fill.speakers)", value: $fill.speakers, in: 1...64).fixedSize()
+                number("Shading", $fill.shadingDB, "dB/2×")
+                    .help("Farther speakers are quieter by this much per doubling of their distance from the mic (6 is how a real reflection falls off; 0 makes every crosspoint equal)")
                 Spacer()
                 Button("Clear all") { for m in mics { model.setEarly([], of: m) } }
             }

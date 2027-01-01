@@ -24,16 +24,21 @@ public struct EarlyFill: Codable, Equatable {
     public var minDistance: Double
     /// How many speakers each mic feeds: the nearest beyond minDistance.
     public var speakers: Int
+    /// Distance shading: each speaker is this many dB quieter per doubling of its distance from the
+    /// mic, against the nearest one used (6 is the inverse-distance law a real reflection follows;
+    /// 0 gives every crosspoint the same gain).
+    public var shadingDB: Double
 
-    public init(levelDB: Double = -6, predelayMS: Double = 15, minDistance: Double = 4, speakers: Int = 8) {
+    public init(levelDB: Double = -6, predelayMS: Double = 15, minDistance: Double = 4, speakers: Int = 8, shadingDB: Double = 6) {
         self.levelDB = levelDB; self.predelayMS = predelayMS; self.minDistance = minDistance; self.speakers = speakers
+        self.shadingDB = shadingDB
     }
 }
 
 extension ShowState {
     /// A room mic's Early Matrix row worked out from where things are: the `fill.speakers` nearest
-    /// speakers at least `fill.minDistance` from the mic (no LFE), at equal gains that add up to
-    /// `fill.levelDB`, each delayed so that at every audience seat (the listener when there is no
+    /// speakers at least `fill.minDistance` from the mic (no LFE), shaded by their distance from it
+    /// (`fill.shadingDB` per doubling) and together adding up to `fill.levelDB`, each delayed so that at every audience seat (the listener when there is no
     /// audience) it arrives at least `fill.predelayMS` after the sound reaches the mic and goes
     /// straight to that seat. A source on stage is behind its mic, so its own direct sound is later
     /// still: the early sound is never heard before it. Speakers keep their alignment delays.
@@ -48,8 +53,11 @@ extension ShowState {
         guard !candidates.isEmpty else { return [] }
         var seats = system.audience.flatMap { $0.seats() }
         if seats.isEmpty { seats = [system.listener.position] }
-        let gainDB = fill.levelDB - 10 * log10(Double(candidates.count))
-        return candidates.map { sp in
+        let nearest = max(candidates.first!.position.distance(to: mic.position), 0.1)
+        let shade = candidates.map { -max(0, fill.shadingDB) * log2(max($0.position.distance(to: mic.position), 0.1) / nearest) }
+        let total = 10 * log10(shade.reduce(0) { $0 + pow(10, $1 / 10) })
+        return zip(candidates, shade).map { sp, shaded in
+            let gainDB = fill.levelDB - total + shaded
             // At seat a: the early sound arrives delay + alignment + |speaker - a| / c after it reached
             // the mic; the direct sound |mic - a| / c after. The gap must be at least the pre-delay.
             var need = 0.0

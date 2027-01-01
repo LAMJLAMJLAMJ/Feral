@@ -26,7 +26,7 @@ final class EarlyMatrixTests: XCTestCase {
 
     func testFillFromGeometryPicksTheNearestFarEnoughSpeakersAndKeepsTheEarlySoundLate() throws {
         let (state, mic) = try state()
-        let fill = EarlyFill(levelDB: -6, predelayMS: 15, minDistance: 4, speakers: 3)
+        let fill = EarlyFill(levelDB: -6, predelayMS: 15, minDistance: 4, speakers: 3, shadingDB: 0)
         let paths = state.earlyFromGeometry(mic: mic.id, fill: fill)
         XCTAssertEqual(paths.count, 3)
         // Equal gains that add up (in power) to the level.
@@ -144,5 +144,17 @@ final class EarlyMatrixTests: XCTestCase {
         XCTAssertNotNil(report.loopDB)
         let data = try JSONEncoder().encode(report)
         XCTAssertEqual(try JSONDecoder().decode(ActiveAcousticsReport.self, from: data), report)
+    }
+
+    func testFillShadesFartherSpeakers() throws {
+        let (state, mic) = try state()
+        let paths = state.earlyFromGeometry(mic: mic.id, fill: EarlyFill(levelDB: -6, speakers: 4, shadingDB: 6))
+        XCTAssertEqual(paths.count, 4)
+        let total = 10 * log10(paths.reduce(0) { $0 + pow(10, $1.gainDB / 10) })
+        XCTAssertEqual(total, -6, accuracy: 0.1, "still adding up to the level")
+        let d = paths.map { p in state.system.speakers.first { $0.id == p.speaker }!.position.distance(to: mic.position) }
+        // 6 dB per doubling between any two.
+        XCTAssertEqual(paths[0].gainDB - paths[3].gainDB, 6 * log2(d[3] / d[0]), accuracy: 0.15)
+        XCTAssertGreaterThan(paths[0].gainDB, paths[3].gainDB)
     }
 }
