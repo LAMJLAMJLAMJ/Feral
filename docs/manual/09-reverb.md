@@ -18,6 +18,10 @@ A stereo pair's two sides share their reverb settings. With several sources sele
 
 ## The room inspector
 
+<img src="images/08-room-inspector.png" alt="A room's inspector: name, mute and preset, How it sounds, Levels and the start of Tail" width="300" align="right">
+
+At the top: **Name**, **Mute** and **Preset**.
+
 **How it sounds**, at the top. Six controls, 0 to 100, each of which moves the detailed settings below it:
 
 | Control | What it moves |
@@ -31,7 +35,7 @@ A stereo pair's two sides share their reverb settings. With several sources sele
 
 Then the details:
 
-- **Levels**: reflections and tail level, and **Mute**.
+- **Levels**: **Tail** and **Reflections**.
 - **Tail**: **Decay** (RT60 in the mids; the slider goes to 12 s, type up to 30), **Lows** and **Highs** (multiples of the mid decay), **Pre-delay** (extra time before the tail starts; the reflections are not delayed), **Diffusion** (low keeps the first echoes distinct, high makes it dense at once), **Modulation** (smooths the colour; 0 can sound metallic).
 - **Late**, as on L-ISA's Room Engine:
   - **Close / Far**: off, the tail drops by half the source's distance modelling. On, it follows this room's own curve from **Close** (a source at the listener) to **Far** (at the **Far distance**; Auto is the room's farthest speaker from the listener). **Linearity** shapes the curve (0.5 is straight in dB; lower changes most near the listener, higher most far away). **Fade-in** keeps a source dry at the listener and fades the tail in up to a quarter of the far distance.
@@ -45,6 +49,8 @@ Then the details:
 - **Room (early reflections)**: the box the reflections bounce in, **Width (m)**, **Depth (m)** and **Height (m)**, and **Walls** (how much they absorb: hard walls give loud, bright reflections, soft ones quiet, dull ones). It is **Centred on the listener** unless you untick that and give a floor centre and height. Its size also sets the tail's density.
 - **Speakers**: every speaker but the subs, or tick **Use speaker subset** and tick the speakers it plays on.
 - **Sources**: the sources playing into it.
+
+<br clear="right">
 
 ## Distance
 
