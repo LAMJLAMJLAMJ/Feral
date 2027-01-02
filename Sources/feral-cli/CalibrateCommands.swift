@@ -8,7 +8,7 @@ import Foundation
 //   calibrate STEP [level=DB] [--seconds S] [dry]   run a step (preset, room, transfer, flatten-early,
 //                                          flatten-late, balance, feedback, verify, finish); dry: report only
 //   calibrate all [level=DB] [--seconds S]   every step in order, stopping at the first failure
-//   calibrate listen MIC [--seconds S] | listen off | cancel
+//   calibrate listen MIC [--seconds S] | listen off | cancel | reset
 
 func printDesignReport(_ r: DesignReport) {
     let mark: [DesignCheck.Status: String] = [.ok: "ok  ", .warn: "WARN", .fail: "FAIL", .info: "info"]
@@ -95,6 +95,9 @@ func runCalibrateCommand(_ args: [String]) {
         for r in s.reports { printCalibrationReport(r) }
     case "cancel":
         session.send(.calibrate(action: .cancel), waiting: 0.5)
+    case "reset":
+        session.send(.calibrate(action: .reset), waiting: 1)
+        print("calibration cleared: no calibration, the mics' buses off, Early crosspoints unmuted, no reports")
     case "listen":
         guard args.count >= 2 else { fail("calibrate listen MIC (a room mic's number or name) | listen off") }
         if args[1] == "off" { session.send(.calibrate(action: .listen(mic: nil, seconds: 0)), waiting: 0.5); return }

@@ -673,6 +673,10 @@ final class Engine {
         case .status:
             server?.send(.calibration(status: calibration.status), to: client)
             return
+        case .reset:
+            calibration.reset(core: core)
+            for c in Calibrator.resetCommands(scene) { try apply(c, origin: origin) }
+            log("calibration: \(origin) cleared it all (calibration, mic buses, muted Early crosspoints, reports)")
         case .cancel:
             if calibration.busy { log("calibration: \(origin) cancelled \(calibration.status.step?.title ?? "listening")") }
             calibration.cancel(core: core)

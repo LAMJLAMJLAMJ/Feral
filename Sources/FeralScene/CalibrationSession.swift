@@ -11,6 +11,9 @@ public enum CalibrationAction: Codable, Equatable {
     case cancel
     /// Asks for the status (answered with a `calibration` event).
     case status
+    /// Starts the calibration again from nothing: drops the calibration (its shared EQ, mic gain and
+    /// lock), the mics' buses, the Early crosspoints the Transfer step muted and every report.
+    case reset
 }
 
 /// Where the calibration is, for the app's Active Acoustics window.
@@ -191,6 +194,13 @@ public final class CalibrationSession {
         status.job = nil
         status.listening = nil
         status.progress = 0
+    }
+
+    /// Forgets every report and measurement (see CalibrationAction.reset).
+    public func reset(core: RenderCore) {
+        cancel(core: core)
+        status = CalibrationStatus()
+        memory = CalibrationMemory()
     }
 
     /// Notes a failure (the step stops).

@@ -320,6 +320,30 @@ public struct Calibrator {
         }
     }
 
+    /// The commands that start the calibration again: unlock, the room mics' buses off and their
+    /// Early crosspoints unmuted, then no calibration. The rooms keep their settings.
+    public static func resetCommands(_ state: ShowState) -> [Command] {
+        var commands: [Command] = []
+        if var c = state.show.calibration, c.locked {
+            c.locked = false
+            commands.append(.setCalibration(calibration: c))
+        }
+        for m in state.show.sources where m.roomMic {
+            var s = m
+            s.buses = nil
+            for k in s.early.indices { s.early[k].mute = false }
+            if s != m { commands.append(.setSource(source: s)) }
+        }
+        if state.show.calibration != nil { commands.append(.setCalibration(calibration: nil)) }
+        return commands
+    }
+
+    /// A bus heard below this (dB, through the whole loop) reaches no mic.
+    static let silentDB = -100.0
+
+    /// The mic gain the Preset step starts from.
+    public static let presetMicGainDB = -12.0
+
     private func presetStep() -> (CalibrationReport, [Command]) {
         var commands: [Command] = []
         var lines: [String] = []
@@ -339,6 +363,14 @@ public struct Calibrator {
                          + (calibration.passiveRT.map { String(format: ", decay %.2f s (the room's own)", $0) } ?? ", decay as it was (measure the room first to match it)"))
         }
         if state.show.earlyMute == true { commands.append(.setEarlyMute(mute: false)); lines.append("Early Matrix unmuted.") }
+        // The preset raises the tail to 0 dB and adds the Cluster, so the loop would get louder: the
+        // mics start well down, and the Feedback step sets their real gain.
+        if !micRooms.isEmpty, calibration.micGainDB > Calibrator.presetMicGainDB {
+            var c = calibration
+            c.micGainDB = Calibrator.presetMicGainDB
+            commands.append(.setCalibration(calibration: c))
+            lines.append(String(format: "Mic gain %+.0f dB until the Feedback step sets it, so the loop stays well under instability meanwhile.", Calibrator.presetMicGainDB))
+        }
         if lines.isEmpty { lines = ["No room mics send to a room."] }
         return (CalibrationReport(step: .preset, lines: lines), commands)
     }
@@ -384,18 +416,31 @@ public struct Calibrator {
         var commands: [Command] = []
         var lines: [String] = []
         var muted = 0
+        var kept: [String] = []
         for (mi, mic) in micList.enumerated() {
             var s = mic
             var changed = false
-            for (si, sp) in speakers.enumerated() where drr[si][mi] > -3 {
-                if let k = s.early.firstIndex(where: { $0.speaker == sp.id }), !s.early[k].mute {
-                    s.early[k].mute = true
-                    changed = true
-                    muted += 1
-                    lines.append(String(format: "Muted %@ → %@ (DRR %+.1f dB)", mic.label, sp.label, drr[si][mi]))
-                }
+            // Its live crosspoints, the most closely coupled first.
+            let live = s.early.indices.filter { !s.early[$0].mute }.compactMap { k -> (Int, Double)? in
+                guard let si = speakers.firstIndex(where: { $0.id == s.early[k].speaker }) else { return nil }
+                return (k, drr[si][mi])
+            }.sorted { $0.1 > $1.1 }
+            // The guide mutes every one above -3 dB; a mic that would lose them all keeps its two least
+            // coupled, so its Early path still plays (the Design tab says where to move it).
+            let over = live.filter { $0.1 > -3 }
+            let toMute = over.count == live.count ? Array(over.dropLast(min(2, over.count))) : over
+            for (k, d) in toMute {
+                s.early[k].mute = true
+                changed = true
+                muted += 1
+                let sp = state.speaker(s.early[k].speaker)
+                lines.append(String(format: "Muted %@ → %@ (DRR %+.1f dB)", mic.label, sp?.label ?? "?", d))
             }
+            if over.count == live.count, !over.isEmpty { kept.append(mic.label) }
             if changed { commands.append(.setSource(source: s)) }
+        }
+        if !kept.isEmpty {
+            lines.append("Every Early crosspoint of \(kept.joined(separator: ", ")) is closely coupled; each keeps its two least coupled so its Early path still plays. The mics sit inside the critical distance of those speakers: see the Design tab.")
         }
         let close = speakers.indices.flatMap { si in micList.indices.filter { drr[si][$0] > -3 } }.count
         lines.insert("\(close) speaker-to-mic pair(s) are coupled closely (DRR above -3 dB); \(muted) Early crosspoint(s) muted.", at: 0)
@@ -491,7 +536,12 @@ public struct Calibrator {
         let diag = (0..<n).map { bandLevel(bare.smoothedPower($0, $0, at: grid, fraction: 12)) }
         // The receivers' envelopes, before any EQ; the target follows the one heard quietest.
         let flat = (0..<n).map { r in envelope(r) { _ in { _ in 1 } } }
-        let quietest = diag.indices.min { diag[$0] < diag[$1] } ?? 0
+        let heard = diag.indices.filter { diag[$0] > Calibrator.silentDB }
+        guard !heard.isEmpty else {
+            throw ConfigError(late ? "calibration: no mic's Late bus reaches the mics; check the room mics send to a room that plays on speakers"
+                                   : "calibration: no mic's Early bus reaches the mics; check the Early Matrix has live crosspoints (Fill from geometry)")
+        }
+        let quietest = heard.min { diag[$0] < diag[$1] }!
         let shape = grid.map { Calibrator.targetShape($0) }
         let offset = zip(flat[quietest], shape).map { $0 - $1 }.sorted()[grid.count / 2]
         let target = shape.map { $0 + offset }
@@ -510,7 +560,7 @@ public struct Calibrator {
             let p = bare.smoothedPower(s, s, at: grid, fraction: 12) { f in pow(10, Calibrator.responseDB(eqs[s], at: f, sampleRate: sampleRate) / 10) }
             return bandLevel(p)
         }
-        let floor = levels.min() ?? 0
+        let floor = levels.filter { $0 > Calibrator.silentDB }.min() ?? 0
         var commands: [Command] = []
         var lines = [String(format: "Diagonal levels spread over %.1f dB before (the aim is under 3); each %@ bus is trimmed to the quietest.",
                             (diag.max() ?? 0) - (diag.min() ?? 0), late ? "Late" : "Early")]
@@ -518,10 +568,15 @@ public struct Calibrator {
         var curves: [CalibrationCurve] = []
         let display = CalibrationReport.displayFrequencies.filter { $0 >= 60 && $0 <= 6000 }
         for (r, mic) in micList.enumerated() {
+            guard levels[r] > Calibrator.silentDB else {
+                lines.append(String(format: "%@: its %@ bus reaches no mic (%.0f dB), left as it was. %@", mic.label, late ? "Late" : "Early", levels[r],
+                                    late ? "Check it sends to a room." : "Check its Early Matrix has live crosspoints."))
+                continue
+            }
             var s = mic
             var b = s.buses ?? MicBuses()
             var bus = late ? b.late : b.early
-            bus.gainDB = ((floor - levels[r]) * 10).rounded() / 10
+            bus.gainDB = min(12, max(-40, ((floor - levels[r]) * 10).rounded() / 10))
             bus.eq = eqs[r]
             if late { b.late = bus } else { b.early = bus }
             s.buses = b
@@ -555,23 +610,25 @@ public struct Calibrator {
         }
         let micList = mics
         let grid = CalibrationGrid.frequencies.filter { $0 >= 60 && $0 <= 6000 }
-        func mean(_ m: MicMatrix, late: Bool) -> Double {
-            var total = 0.0
-            for s in 0..<min(m.count, micList.count) {
+        /// The mean diagonal level through each mic's bus as it is now, over the mics that are heard.
+        func mean(_ m: MicMatrix, late: Bool) -> Double? {
+            let levels = (0..<min(m.count, micList.count)).map { s -> Double in
                 let p = m.smoothedPower(s, s, at: grid, fraction: 12) { f in self.busResponse(micList[s], late: late, at: f).norm }
-                total += powerDB(p.reduce(0, +) / Double(p.count))
-            }
-            return total / Double(max(1, micList.count))
+                return powerDB(p.reduce(0, +) / Double(p.count))
+            }.filter { $0 > Calibrator.silentDB }
+            return levels.isEmpty ? nil : levels.reduce(0, +) / Double(levels.count)
         }
-        let early = mean(e, late: false), late = mean(l, late: true)
-        let gap = early - late
+        guard let early = mean(e, late: false), let late = mean(l, late: true) else {
+            return (CalibrationReport(step: .balance, lines: ["The Early or the Late bus reaches no mic, so there is nothing to balance; the buses are left as they are."]), [])
+        }
+        let gap = min(24, max(-24, early - late))
         var commands: [Command] = []
         for mic in micList {
             var s = mic
             var b = s.buses ?? MicBuses()
             if gap > 0 { b.early.gainDB -= gap } else { b.late.gainDB += gap }
-            b.early.gainDB = (b.early.gainDB * 10).rounded() / 10
-            b.late.gainDB = (b.late.gainDB * 10).rounded() / 10
+            b.early.gainDB = min(12, max(-40, (b.early.gainDB * 10).rounded() / 10))
+            b.late.gainDB = min(12, max(-40, (b.late.gainDB * 10).rounded() / 10))
             s.buses = b
             commands.append(.setSource(source: s))
         }
@@ -767,8 +824,13 @@ public enum PEQFit {
 public enum Acoustics {
     /// The reverberation time from an impulse response in one octave band: Schroeder's backward
     /// integral, fitted from -5 to -25 dB (T20) and taken to 60 dB. None when it decays too little.
+    /// The integral starts after the direct sound (5 ms after the loudest peak): with a mic close
+    /// to the speaker the direct sound alone would take the curve past -25 dB at once.
     public static func reverberationTime(_ ir: [Float], sampleRate: Double, band hz: Double) -> Double? {
-        let y = octave(ir, sampleRate: sampleRate, hz: hz)
+        let filtered = octave(ir, sampleRate: sampleRate, hz: hz)
+        guard let peak = filtered.indices.max(by: { abs(filtered[$0]) < abs(filtered[$1]) }) else { return nil }
+        let y = Array(filtered[min(filtered.count, peak + Int(0.005 * sampleRate))...])
+        guard y.count > Int(0.05 * sampleRate) else { return nil }
         var edc = [Double](repeating: 0, count: y.count)
         var sum = 0.0
         for i in stride(from: y.count - 1, through: 0, by: -1) { sum += y[i] * y[i]; edc[i] = sum }

@@ -267,3 +267,109 @@ final class BusAndClusterTests: XCTestCase {
         XCTAssertGreaterThan(energy(on, window.0, window.1), 1.5 * energy(off, window.0, window.1))
     }
 }
+
+final class CalibrationPresetTests: XCTestCase {
+    /// The example virtual venue sits close to its limit; the Preset step raises the tail and adds
+    /// the Cluster, so it must bring the mics down or the loop feeds back (L's first test).
+    func testThePresetKeepsTheExampleVenueStable() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("examples/virtual-venue.json")
+        var base = try EngineConfig.load(from: url)
+        base.testSignal = .off
+        base.testMotion = nil
+        base.show = root.appendingPathComponent("examples/virtual-venue.feralshow").path
+        var state = try ShowFile.open(for: base, configURL: url).state
+        var memory = CalibrationMemory()
+        let c = Calibrator(state: state, config: state.engineConfig(base: base))
+        let (_, commands) = try c.finish(.preset, measured: [], memory: &memory)
+        for cmd in commands { _ = try state.apply(cmd) }
+        let config = state.engineConfig(base: base)
+        let n = Int(10 * config.sampleRate)
+        var impulse = [Float](repeating: 0, count: n)
+        impulse[0] = 1
+        let y = try OfflineRenderer(config: config).render(length: n, input: [impulse])
+        func energy(_ a: Int, _ b: Int) -> Double { y.reduce(0.0) { s, ch in s + ch[a..<b].reduce(0.0) { $0 + Double($1) * Double($1) } } }
+        let w = Int(1 * config.sampleRate)
+        XCTAssertLessThan(energy(n - w, n) / energy(0, w), 1e-4, "the loop still rings 9 s on")
+    }
+}
+
+extension CalibrationPresetTests {
+    func testTheRoomStepReadsTheVirtualHallsDecay() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("examples/virtual-venue.json")
+        var base = try EngineConfig.load(from: url)
+        base.testSignal = .off
+        base.testMotion = nil
+        base.show = root.appendingPathComponent("examples/virtual-venue.feralshow").path
+        let state = try ShowFile.open(for: base, configURL: url).state
+        let config = state.engineConfig(base: base)
+        let c = Calibrator(state: state, config: config)
+        let renderer = try OfflineRenderer(config: config)
+        var measured: [MeasuredJob] = []
+        for job in try c.jobs(for: .room) {
+            measured.append(try CalibrationRunner.run(job, options: CalibrationOptions(levelDB: -30, seconds: 3), core: renderer.core,
+                                                      blockFrames: config.bufferFrames) { renderer.renderSilentBuffer() })
+        }
+        let ir = try XCTUnwrap(measured.first?.responses.values.first)
+        let peak = ir.indices.max { abs(ir[$0]) < abs(ir[$1]) }!
+        print("DEBUG room ir count", ir.count, "peak at", peak, ir[peak], "venue", config.virtualVenue as Any)
+        var memory = CalibrationMemory()
+        let (report, _) = try c.finish(.room, measured: measured, memory: &memory)
+        print("DEBUG room", report.lines)
+        let rt = try XCTUnwrap(report.lines.first)
+        XCTAssertTrue(rt.contains("1.1") || rt.contains("1.2") || rt.contains("1.3"), rt)
+    }
+}
+
+extension CalibrationPresetTests {
+    /// The whole calibration on the example virtual venue, as L runs it, then Clear all.
+    func testTheExampleVenueCalibratesAndClears() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("examples/virtual-venue.json")
+        var base = try EngineConfig.load(from: url)
+        base.testSignal = .off
+        base.testMotion = nil
+        base.show = root.appendingPathComponent("examples/virtual-venue.feralshow").path
+        var state = try ShowFile.open(for: base, configURL: url).state
+        // As L did: the Early Matrix filled from geometry at -6 dB.
+        for m in state.show.sources where m.roomMic {
+            var s = m
+            s.early = state.earlyFromGeometry(mic: m.id)
+            _ = try state.apply(.setSource(source: s))
+        }
+        var memory = CalibrationMemory()
+        let options = CalibrationOptions(levelDB: -30, seconds: 1)
+        for step in CalibrationStep.allCases where step != .finish {
+            let config = state.engineConfig(base: base)
+            let c = Calibrator(state: state, config: config)
+            var measured: [MeasuredJob] = []
+            let jobs = try c.jobs(for: step)
+            if !jobs.isEmpty {
+                let renderer = try OfflineRenderer(config: config)
+                for job in jobs {
+                    measured.append(try CalibrationRunner.run(job, options: options, core: renderer.core, blockFrames: config.bufferFrames) {
+                        renderer.renderSilentBuffer()
+                    })
+                }
+            }
+            let (report, commands) = try c.finish(step, measured: measured, memory: &memory, options: options)
+            print("DEBUG", step, report.lines.prefix(3))
+            for cmd in commands { _ = try state.apply(cmd) }
+        }
+        XCTAssertEqual(try XCTUnwrap(state.show.calibration?.marginDB), 3, accuracy: 1.5)
+        XCTAssertLessThan(state.engineConfig(base: base).activeAcousticsReport().loopDB ?? 0, 0)
+        let config = state.engineConfig(base: base)
+        let n = Int(10 * config.sampleRate)
+        var impulse = [Float](repeating: 0, count: n)
+        impulse[0] = 1
+        let y = try OfflineRenderer(config: config).render(length: n, input: [impulse])
+        func energy(_ a: Int, _ b: Int) -> Double { y.reduce(0.0) { s, ch in s + ch[a..<b].reduce(0.0) { $0 + Double($1) * Double($1) } } }
+        let w = Int(1 * config.sampleRate)
+        XCTAssertLessThan(energy(n - w, n) / energy(0, w), 1e-4)
+        // Clear all.
+        for cmd in Calibrator.resetCommands(state) { _ = try state.apply(cmd) }
+        XCTAssertNil(state.show.calibration)
+        XCTAssertTrue(state.show.sources.filter(\.roomMic).allSatisfy { $0.buses == nil && $0.early.allSatisfy { !$0.mute } })
+    }
+}

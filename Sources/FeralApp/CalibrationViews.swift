@@ -15,6 +15,7 @@ struct CalibrationPanel: View {
     /// Steps left to run one after another ("Run all").
     @State private var queue: [CalibrationStep] = []
     @State private var listenMic: UUID?
+    @State private var confirmReset = false
 
     private var status: CalibrationStatus { model.calibration }
     private var calibration: Calibration { state.show.calibration ?? Calibration() }
@@ -133,10 +134,16 @@ struct CalibrationPanel: View {
                     Label("Locked", systemImage: "lock.fill").foregroundStyle(.green)
                     Button("Unlock") { var c = calibration; c.locked = false; model.apply(.setCalibration(calibration: c)) }
                         .help("Lets the steps and the mics' buses change again")
-                } else if state.show.calibration != nil {
-                    Button("Clear calibration…", role: .destructive) { model.apply(.setCalibration(calibration: nil)) }
-                        .help("Drops the shared EQ, the mic gain and the measured values; the mics' buses stay")
                 }
+                Spacer()
+                Button("Clear all…", role: .destructive) { confirmReset = true }
+                    .disabled(status.phase != .idle)
+                    .help("Starts the calibration again from nothing: the shared EQ, mic gain and lock, the mics' buses, the Early crosspoints the Transfer step muted and every report go. The rooms keep their settings.")
+                    .confirmationDialog("Clear the whole calibration?", isPresented: $confirmReset) {
+                        Button("Clear all", role: .destructive) { queue = []; shown = nil; model.calibrate(.reset) }
+                    } message: {
+                        Text("The mics' buses go back to off, muted Early crosspoints are unmuted, and every step's report is dropped. The rooms keep their settings.")
+                    }
             }
             .font(.caption)
         }

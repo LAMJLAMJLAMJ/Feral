@@ -375,7 +375,7 @@ default:
     feral-cli calibrate                               the calibration steps and their last reports
     feral-cli calibrate STEP [level=DB] [--seconds S] [dry]   run a step (preset, room, transfer, flatten-early,
                                                       flatten-late, balance, feedback, verify, finish)
-    feral-cli calibrate all | listen MIC [--seconds S] | listen off | cancel
+    feral-cli calibrate all | listen MIC [--seconds S] | listen off | cancel | reset
     feral-cli patch [in|out CHANNELS FIRST|none]      the patch between the sound card and Feral's inputs and outputs;
                                                       e.g. patch in 1-2 33 (Feral inputs 1-2 from card inputs 33-34)
 
