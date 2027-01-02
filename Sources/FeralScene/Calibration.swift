@@ -543,17 +543,20 @@ public struct Calibrator {
         }
         let quietest = heard.min { diag[$0] < diag[$1] }!
         let shape = grid.map { Calibrator.targetShape($0) }
-        let offset = zip(flat[quietest], shape).map { $0 - $1 }.sorted()[grid.count / 2]
-        let target = shape.map { $0 + offset }
+        // The EQ shapes, the gain sets the level: each receiver's target is the shape at its own
+        // median level, so the bands only take out its colour.
+        func median(_ x: [Double]) -> Double { x.sorted()[x.count / 2] }
+        let targets = (0..<n).map { r in shape.map { $0 + median(zip(flat[r], shape).map { $0 - $1 }) } }
+        let offset = targets[quietest][0] - shape[0]
         // Each receiver's 4 bands, fitted to its envelope.
         var eqs: [[EQBand]] = []
         var ptm: [(Double, Double)] = []
         for r in 0..<n {
-            let bands = PEQFit.fit(curve: flat[r], target: target, frequencies: grid, bands: MicBus.maxBands, maxBoost: 6,
+            let bands = PEQFit.fit(curve: flat[r], target: targets[r], frequencies: grid, bands: MicBus.maxBands, maxBoost: 6,
                                    maxCut: 15, sampleRate: sampleRate)
             eqs.append(bands)
             let after = zip(flat[r], grid).map { $0 + Calibrator.responseDB(bands, at: $1, sampleRate: sampleRate) }
-            ptm.append((PEQFit.peakToMean(zip(flat[r], target).map { $0 - $1 }), PEQFit.peakToMean(zip(after, target).map { $0 - $1 })))
+            ptm.append((PEQFit.peakToMean(zip(flat[r], targets[r]).map { $0 - $1 }), PEQFit.peakToMean(zip(after, targets[r]).map { $0 - $1 })))
         }
         // With the new EQ, the levels: every source's diagonal brought to the quietest (cuts only).
         let levels = (0..<n).map { s -> Double in
@@ -584,11 +587,25 @@ public struct Calibrator {
             lines.append(String(format: "%@: %+.1f dB, %d band(s), peak-to-mean %.1f → %.1f dB", mic.label, bus.gainDB, eqs[r].count,
                                 ptm[r].0, ptm[r].1))
             let before = display.map { f in Calibrator.interpolate(f, grid, flat[r]) }
-            let after = display.map { f in Calibrator.interpolate(f, grid, flat[r]) + Calibrator.responseDB(eqs[r], at: f, sampleRate: sampleRate) }
+            let after = display.map { f in
+                Calibrator.interpolate(f, grid, flat[r]) + Calibrator.responseDB(eqs[r], at: f, sampleRate: sampleRate) + bus.gainDB
+            }
             curves.append(CalibrationCurve(name: "\(mic.label) before", db: before))
             curves.append(CalibrationCurve(name: "\(mic.label) after", db: after))
         }
         curves.append(CalibrationCurve(name: "Target", db: display.map { Calibrator.targetShape($0) + offset }))
+        // A mic that hears another mic's bus much louder than its own: flattening can't fix that.
+        for r in 0..<n {
+            let own = bandLevel(bare.smoothedPower(r, r, at: grid, fraction: 12))
+            for src in 0..<n where src != r {
+                let other = bandLevel(bare.smoothedPower(r, src, at: grid, fraction: 12))
+                if other > own + 6 {
+                    lines.append(String(format: "%@ hears %@'s %@ bus %.0f dB louder than its own: their speakers overlap, so the loop there runs mostly between the two mics.%@",
+                                        micList[r].label, micList[src].label, late ? "Late" : "Early", other - own,
+                                        late ? "" : " Give each mic its own speakers in the Early Matrix, or move the mics apart (Design tab)."))
+                }
+            }
+        }
         let levelTable = CalibrationTable(title: "Level, receiver by source (60 Hz to 6 kHz)", rows: rows, columns: rows,
                                           values: (0..<n).map { r in (0..<n).map { s in bandLevel(bare.smoothedPower(r, s, at: grid, fraction: 12)) } },
                                           unit: "dB")

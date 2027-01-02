@@ -1,4 +1,5 @@
 #if canImport(SwiftUI) && os(macOS)
+import AppKit
 import FeralControl
 import FeralScene
 import SwiftUI
@@ -219,11 +220,34 @@ private struct TableView: View {
     }
 }
 
-/// Curves on a log frequency axis, dB up the side.
+/// Curves on a log frequency axis, dB up the side. "X before" and "X after" share a colour:
+/// before in its dark shade, solid; after in its light shade, dotted; the target grey and dashed.
 private struct CurvesView: View {
     let frequencies: [Double]
     let curves: [CalibrationCurve]
-    private let palette: [Color] = [.blue, .orange, .green, .pink, .purple, .teal, .yellow, .red, .mint, .indigo]
+    private static let palette: [Color] = [.blue, .orange, .green, .pink, .purple, .teal, .yellow, .red, .mint, .indigo]
+
+    private static func base(_ name: String) -> String {
+        for suffix in [" before EQ", " with EQ", " before", " after"] where name.hasSuffix(suffix) { return String(name.dropLast(suffix.count)) }
+        return name
+    }
+
+    private var names: [String] {
+        var out: [String] = []
+        for c in curves where !out.contains(CurvesView.base(c.name)) { out.append(CurvesView.base(c.name)) }
+        return out
+    }
+
+    /// A colour's dark (before) or light (after) shade.
+    private func shade(_ c: Color, light: Bool) -> Color {
+        light ? Color(nsColor: NSColor(c).blended(withFraction: 0.45, of: .white) ?? NSColor(c))
+              : Color(nsColor: NSColor(c).blended(withFraction: 0.35, of: .black) ?? NSColor(c))
+    }
+
+    private func colour(_ name: String) -> Color {
+        let b = CurvesView.base(name)
+        return b == "Target" ? .white : CurvesView.palette[(names.firstIndex(of: b) ?? 0) % CurvesView.palette.count]
+    }
 
     var body: some View {
         let all = curves.flatMap(\.db).filter(\.isFinite)
@@ -240,24 +264,35 @@ private struct CurvesView: View {
                 var d = bottom
                 while d <= top {
                     ctx.stroke(Path { $0.move(to: CGPoint(x: 0, y: y(d))); $0.addLine(to: CGPoint(x: size.width, y: y(d))) },
-                               with: .color(.secondary.opacity(d == 0 ? 0.6 : 0.2)))
+                               with: .color(.secondary.opacity(0.2)))
                     d += 6
                 }
-                for (k, c) in curves.enumerated() {
+                for c in curves {
                     var p = Path()
                     var started = false
                     for (f, v) in zip(frequencies, c.db) where v.isFinite {
                         let pt = CGPoint(x: x(f), y: y(v))
                         if started { p.addLine(to: pt) } else { p.move(to: pt); started = true }
                     }
-                    ctx.stroke(p, with: .color(palette[k % palette.count]), lineWidth: 1.5)
+                    let after = c.name.hasSuffix(" after") || c.name.hasSuffix(" with EQ"), target = CurvesView.base(c.name) == "Target"
+                    ctx.stroke(p, with: .color(target ? .gray : shade(colour(c.name), light: after)),
+                               style: StrokeStyle(lineWidth: after ? 2.2 : 1.6, lineCap: .round, dash: target ? [8, 5] : after ? [1, 4] : []))
                 }
             }
             .background(Color.primary.opacity(0.03))
-            HStack(spacing: 10) {
-                Text(String(format: "%.0f to %+.0f dB; lines at 100 Hz, 1 kHz, 10 kHz", bottom, top)).font(.caption2).foregroundStyle(.secondary)
-                ForEach(Array(curves.enumerated()), id: \.offset) { k, c in
-                    Label(c.name, systemImage: "line.diagonal").font(.caption2).foregroundStyle(palette[k % palette.count])
+            Text(String(format: "%.0f to %+.0f dB, a line every 6 dB; lines at 100 Hz, 1 kHz and 10 kHz. Each mic: dark solid before, light dotted after (with its gain); grey dashed: the target.", bottom, top))
+                .font(.caption2).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading, spacing: 2) {
+                ForEach(names, id: \.self) { n in
+                    HStack(spacing: 4) {
+                        if n == "Target" {
+                            RoundedRectangle(cornerRadius: 1).fill(Color.gray).frame(width: 14, height: 3)
+                        } else {
+                            RoundedRectangle(cornerRadius: 1).fill(shade(colour(n), light: false)).frame(width: 10, height: 3)
+                            RoundedRectangle(cornerRadius: 1).fill(shade(colour(n), light: true)).frame(width: 10, height: 3)
+                        }
+                        Text(n).font(.caption2).lineLimit(1)
+                    }
                 }
             }
         }
