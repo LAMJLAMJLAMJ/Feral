@@ -40,6 +40,8 @@ Then the details:
   - **Gain shaping**: above 0 the tail gathers round the source's direction (at 1, 12 dB up towards it and 12 dB down opposite); below 0 it moves away from the source, which helps intelligibility.
   - **Delay shaping**: above 0 the tail arrives later away from the source; below 0 later towards it.
   - For shaping, a room runs as four zones round the listener (front, left, back, right). A room that room mics feed stays one room, so shaping is off there.
+- **Cluster**: a dense burst of reflections that bridges the Early Matrix and the tail, built from what feeds the tail (room mics' Late buses included). **Gain** against the tail (start 6 dB under), **Room size** of the virtual room it spreads over (Auto is this room's box) and **Diffusion**.
+- **Speaker trims**: lift or lower this room's tail and cluster on each speaker (-12 to +6 dB), to even the reverb over the audience. **All to 0 dB** resets them. The Early Matrix and direct sound are not affected.
 - **Room (early reflections)**: the box the reflections bounce in, **Width (m)**, **Depth (m)** and **Height (m)**, and **Walls** (how much they absorb: hard walls give loud, bright reflections, soft ones quiet, dull ones). It is **Centred on the listener** unless you untick that and give a floor centre and height. Its size also sets the tail's density.
 - **Speakers**: every speaker but the subs, or tick **Use speaker subset** and tick the speakers it plays on.
 - **Sources**: the sources playing into it.

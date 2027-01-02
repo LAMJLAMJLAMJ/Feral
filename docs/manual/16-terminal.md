@@ -53,6 +53,10 @@ Each command starts with `swift run -c release feral-cli`.
 | `audience` | Audience areas for Robin Plus |
 | `taps` | Every source's level and delay per output |
 | `acoustics` | The room mics and their loop gain (as the Active Acoustics window) |
+| `calibrate` | The calibration steps and their reports |
+| `calibrate STEP [level=-30] [--seconds 3] [dry]`, `calibrate all` | Run one step (dry: report only) or all of them |
+| `calibrate listen MIC`, `calibrate cancel` | Hear one mic's reverb; stop a step |
+| `design` | The design checks, offline from the show file |
 
 **Control**
 

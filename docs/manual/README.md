@@ -19,7 +19,7 @@ The manual describes what is on `main`. When a feature is added or changed, its 
 11. [Snapshots, cues and timecode](11-snapshots-cues.md)
 12. [Motion](12-motion.md): clips that move sources, tempo and timecode
 13. [External control: OSC, QLab, MIDI and consoles](13-control.md)
-14. [Active acoustics: room mics](14-active-acoustics.md): room mics, the Early Matrix, the loop monitor
+14. [Active acoustics: room mics](14-active-acoustics.md): room mics, the Early Matrix, the loop monitor, calibration and design checks
 15. [Testing without the rig: BlackHole and Max](15-testing.md)
 16. [Terminal commands](16-terminal.md): `engine.sh` and `feral-cli`
 17. [Troubleshooting](17-troubleshooting.md)
