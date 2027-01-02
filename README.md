@@ -2,6 +2,8 @@
 
 In-house spatial audio engine for immersive live sound, on macOS. The design is in the [v1 technical design](https://claude.ai/artifact/313W4TBPo6gruTH6rBM8qq) and the background in the [platforms research](https://claude.ai/artifact/DeXcLoQPN3MHfYYRwwTGy9).
 
+**Using Feral?** Start with the [user manual](docs/manual/README.md). This README is the technical reference.
+
 This is **milestone 4, control**, on top of milestone 1's engine skeleton, milestone 2's renderers and milestone 3's show file and app: a headless `feral-engine` process that opens one Core Audio device and renders up to 128 sources to 128 speakers through Delay, VBAP and DBAP speaker groups, with per-speaker processing, and is restarted by launchd if it crashes. Sources, speakers and groups now live in a **show file** (a `.feralshow` package) with **snapshots**, a **cue list** and a **journal** of every change, and the **Feral Mac app** shows the layout on a plan and moves sources with the mouse. QLab, consoles and anything else can now drive the engine: **OSC** in Feral's own namespace and in **ADM-OSC**, a **trigger map** in the show that turns MIDI program changes, notes, CCs, MIDI Show Control or any OSC message into cues, and **position owners** so QLab and cues never fight over a source (see [OSC, MIDI and the trigger map](#osc-midi-and-the-trigger-map)).
 
 ## What's here
