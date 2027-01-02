@@ -17,14 +17,16 @@ Terminal: `swift run -c release feral-cli device` lists devices; `feral-cli devi
 - **Inputs**: card inputs down the side, Feral inputs across. A source plays the Feral input it is set to.
 - **Outputs**: Feral outputs (the speakers) to card outputs. The last two rows are **Binaural L** and **Binaural R**, the headphone monitor.
 
+![The Patch window's Outputs tab: Feral outputs 1 to 26 and Binaural L and R patched to BlackHole outputs 33 to 60](images/04-patch-outputs.png)
+
 How to patch:
 
 - Click a crosspoint to patch it; click a patched one to unpatch it.
 - Drag across to patch several in a row.
 - **Patch a block…** patches a run of channels in order.
-- The count at the top right sets how many Feral inputs (or outputs) there are, up to 256.
+- **Feral inputs** (or **Feral outputs**) at the top right sets how many there are, up to 256.
 - A card input can feed several Feral inputs. A card output takes one Feral output.
-- Changes show in orange until you press **Apply** (⌘↩). Applying reopens the audio, so there is a short gap.
+- Changes show in orange until you press **Apply** (⌘↩), or **Revert** to drop them. Applying reopens the audio, so there is a short gap. The bottom line says how many Feral channels are patched.
 
 Terminal: `feral-cli patch` shows the patch; `feral-cli patch in 1-2 33` patches Feral inputs 1-2 from card inputs 33-34; `feral-cli patch out 5 none` unpatches output 5.
 
