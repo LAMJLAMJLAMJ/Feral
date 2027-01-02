@@ -333,10 +333,7 @@ struct SidebarView: View {
                         Section {
                             // A stereo pair is one row, on its left side; a multichannel source on its first channel.
                             ForEach(state.show.sources.filter { !isRightOfPair($0.id, state) }) { s in
-                                let pair = model.stereoPair(of: s.id)
-                                SourceRow(source: s, owner: model.status?.owner(of: s.id) ?? .cues, meters: meters,
-                                          pair: pair.map { (group: $0.group, right: $0.right) },
-                                          stem: stemRow(s.id, state))
+                                sourceRow(s, state)
                                     .tag(Selection.source(s.id))
                                     .contextMenu { sourceMenu(s, state) }
                             }
@@ -515,6 +512,14 @@ struct SidebarView: View {
     private func isRightOfPair(_ id: UUID, _ state: ShowState) -> Bool {
         if let m = state.stem(of: id), m.index > 0, let first = m.group.sources.first, state.source(first) != nil { return true }
         return state.show.sourceGroups.contains { $0.stereo && $0.sources.count >= 2 && $0.sources[1] == id && state.source($0.sources[0]) != nil }
+    }
+
+    /// A source's row in the list: a stereo pair's or a multichannel source's on its first channel.
+    private func sourceRow(_ s: Source, _ state: ShowState) -> SourceRow {
+        let owner: PositionOwner = model.status?.owner(of: s.id) ?? .cues
+        var pair: (group: SourceGroup, right: Source)? = nil
+        if let p = model.stereoPair(of: s.id) { pair = (group: p.group, right: p.right) }
+        return SourceRow(source: s, owner: owner, meters: meters, pair: pair, stem: stemRow(s.id, state))
     }
 
     /// For a multichannel source's row (on its first channel): its group and every channel.

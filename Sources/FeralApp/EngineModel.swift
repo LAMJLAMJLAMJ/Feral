@@ -415,6 +415,13 @@ final class EngineModel: ObservableObject {
         if !updates.isEmpty { apply(.updateSources(updates: updates)) }
     }
 
+    /// The stereo pair a source is a side of: the pair's group, its left and right.
+    func stereoPair(of source: UUID) -> (group: SourceGroup, left: Source, right: Source)? {
+        guard let state, let g = state.show.sourceGroups.first(where: { $0.stereo && $0.sources.prefix(2).contains(source) }),
+              let pair = state.stereoPair(g) else { return nil }
+        return (g, pair.left, pair.right)
+    }
+
     /// Deletes sources; a stereo pair goes as a whole, its pairing with it.
     func deleteSources(_ ids: [UUID]) {
         guard let state else { return }
