@@ -415,6 +415,22 @@ final class EngineModel: ObservableObject {
         if !updates.isEmpty { apply(.updateSources(updates: updates)) }
     }
 
+    /// Renames a multichannel source, and its channels with it ("Drums L", "Drums R", ...).
+    func renameStem(_ group: SourceGroup, _ name: String) {
+        guard let state, let stem = group.stem else { return }
+        let old = group.name
+        var g = group
+        g.name = name
+        setSourceGroup(g)
+        for (i, id) in group.sources.enumerated() where i < stem.slots.count {
+            guard var s = state.source(id) else { continue }
+            // Only channels still carrying the old automatic name.
+            guard s.name == nil || s.name == "\(old) \(stem.slots[i].name)" else { continue }
+            s.name = "\(name) \(stem.slots[i].name)"
+            apply(.setSource(source: s))
+        }
+    }
+
     /// The stereo pair a source is a side of: the pair's group, its left and right.
     func stereoPair(of source: UUID) -> (group: SourceGroup, left: Source, right: Source)? {
         guard let state, let g = state.show.sourceGroups.first(where: { $0.stereo && $0.sources.prefix(2).contains(source) }),

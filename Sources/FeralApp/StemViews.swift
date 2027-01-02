@@ -24,6 +24,28 @@ struct StemMenuItems: View {
     }
 }
 
+/// A slider with a box to type the value in (sent on Return or when the box loses focus). Typed
+/// values are kept to the range (or up to `typedMax`, past the slider's end).
+private struct Typed: View {
+    let value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let unit: String
+    var typedMax: Double? = nil
+    let set: (Double) -> Void
+
+    var body: some View {
+        HStack {
+            LevelSlider(value: value, range: range, step: step, unit: unit, set: set)
+            NumberField(title: unit, value: (value * 10).rounded() / 10) { v in
+                set(min(max(v, range.lowerBound), typedMax ?? range.upperBound))
+            }
+            .labelsHidden()
+            .frame(width: 60)
+        }
+    }
+}
+
 /// A multichannel source's own controls: its format and channel order, where it points as a whole,
 /// and which channel the rest of the inspector edits.
 struct StemSection: View {
@@ -41,7 +63,7 @@ struct StemSection: View {
         let channels = group.sources.compactMap { state.source($0) }
         Section {
             TextField("Name", text: $name)
-                .onSubmit { var g = group; g.name = name.isEmpty ? "\(stem.shortTitle) \(group.number)" : name; model.setSourceGroup(g) }
+                .onSubmit { model.renameStem(group, name.isEmpty ? "\(stem.shortTitle) \(group.number)" : name) }
                 .onAppear { name = group.name }
                 .onChange(of: group.name) { _, n in name = n }
             LabeledContent("Format") { Text("\(stem.title), \(stem.channelCount) channels").foregroundStyle(.secondary) }
@@ -59,22 +81,22 @@ struct StemSection: View {
                     .help("Dragging one channel on the plan moves the others with it. Turn off to place a channel on its own.")
             }
             LabeledContent(stem.isAmbisonic ? "Turn (yaw)" : "Azimuth") {
-                LevelSlider(value: front.azimuth, range: -180...180, step: 1, unit: "°") { model.placeStem(group, azimuth: $0) }
+                Typed(value: front.azimuth, range: -180...180, step: 1, unit: "°") { model.placeStem(group, azimuth: $0) }
             }
             .help(stem.isAmbisonic ? "Turns the sound field: where its front points, positive to the listener's left. Same as dragging its dot round the listener."
                   : "Where the bed's front (its centre channel) points, positive to the listener's left")
             LabeledContent(stem.isAmbisonic ? "Tilt (pitch)" : "Elevation") {
-                LevelSlider(value: front.elevation, range: -90...90, step: 1, unit: "°") { model.placeStem(group, elevation: $0) }
+                Typed(value: front.elevation, range: -90...90, step: 1, unit: "°") { model.placeStem(group, elevation: $0) }
             }
             .help(stem.isAmbisonic ? "Tips the sound field's front up or down" : "Raises every channel by the same angle")
             if stem.isAmbisonic {
                 LabeledContent("Roll") {
-                    LevelSlider(value: stem.roll, range: -180...180, step: 1, unit: "°") { v in var s = stem; s.roll = v; model.setStem(group, s) }
+                    Typed(value: stem.roll, range: -180...180, step: 1, unit: "°") { v in var s = stem; s.roll = v; model.setStem(group, s) }
                 }
                 .help("Rolls the sound field round its front axis")
             }
             LabeledContent("Distance") {
-                LevelSlider(value: front.distance, range: 0.5...max(50, (front.distance * 1.5).rounded()), step: 0.1, unit: "m") {
+                Typed(value: front.distance, range: 0.5...max(50, (front.distance * 1.5).rounded()), step: 0.1, unit: "m", typedMax: 1000) {
                     model.placeStem(group, distance: $0)
                 }
             }
@@ -82,7 +104,7 @@ struct StemSection: View {
                   : "Every channel's distance from the listener")
             if !stem.isAmbisonic {
                 LabeledContent("Spread") {
-                    LevelSlider(value: stem.spreadPercent, range: 0...200, step: 5, unit: "%") { v in var s = stem; s.spreadPercent = v; model.setStem(group, s) }
+                    Typed(value: stem.spreadPercent, range: 0...200, step: 5, unit: "%") { v in var s = stem; s.spreadPercent = v; model.setStem(group, s) }
                 }
                 .help("100 % puts each channel at its format's angle; less pulls them towards the front, more pushes them round")
                 Button("Put the channels back at their angles") { model.placeStem(group) }

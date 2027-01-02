@@ -54,7 +54,7 @@ Level, mute, trim, polarity, delay, gate, EQ, compressor, spread, distance and r
 
 ### Beds
 
-A bed's channels sit at their format's standard angles round the listener, the same angles as the speaker layout presets. The **Multichannel source** section:
+A bed's channels sit at their format's standard angles round the listener, the same angles as the speaker layout presets. In the **Multichannel source** and **Ambisonic source** sections, drag a slider or type a value in the box beside it (Return sends it). Renaming the source renames its channels too ("Drums L", "Drums R"). The **Multichannel source** section:
 
 - **Channel order**: **SMPTE (L R C LFE Ls Rs)**, the WAV and Dolby order and the default, or **Film (L C R Ls Rs … LFE)**, Pro Tools' default. Changing it renames the channels and puts them at their new angles.
 - **Move together**: on, dragging one channel moves the whole bed. Turn it off to place a channel on its own.
