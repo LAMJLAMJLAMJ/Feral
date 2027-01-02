@@ -8,6 +8,8 @@
 
 The **engine** plays the clips, 50 times a second, so moves carry on if the app quits.
 
+![The Motion window: the clock and tempo along the top, tracks 1 Test and 2 Vox with M and S, scene 1 playing a Circle and a Triangle clip, their paths on the plan below, and the scene's inspector on the right](images/05-motion.png)
+
 ## Building a scene
 
 1. **+ Track** adds a track: pick a source or a source group from its menu. (In the track's inspector, **The sources ticked below** lets one track move several sources.)
@@ -45,7 +47,7 @@ Mute and solo are saved in the show.
 
 ## Scene buttons
 
-Each row has play (▶, **Play every clip on this row**), **Pause** (pause this row's clips, then resume them) and stop. The scene's inspector has the same.
+Each row has play (▶), pause and stop buttons at its left. The scene's inspector has **Play**, **Play now** (not waiting for the beat or bar), **Pause**, **Resume** and **Stop**.
 
 ## Who owns the sources
 
