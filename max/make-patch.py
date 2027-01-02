@@ -42,6 +42,8 @@ def obj(text, x, y, w=None):
         ins, outs = len(args), []
     elif name == "selector~":
         ins, outs = int(args[0]) + 1, ["signal"]
+    elif name == "gate~":
+        ins, outs = 2, ["signal"] * int(args[0])
     elif name == "t":
         ins, outs = 1, ["int" if a == "i" else "" for a in args]
     elif name == "pack":
@@ -149,7 +151,7 @@ add({"maxclass": "ezdac~", "numinlets": 2, "numoutlets": 0, "patching_rect": [80
 comment("Max's audio device: the Feral Max aggregate (BlackHole 64ch first, then your headphones), 48 kHz.",
         125, 44, 285, 11, lines_=2)
 
-heading("1. Test sources into Feral inputs 1 and 2", 20, 90, 390)
+heading("1. Test sources into Feral inputs (1 to 32)", 20, 90, 390)
 comment("click every (ms)", 20, 118, 95)
 click_ms = flonum(115, 116, 5, 5000, 52)
 initial(click_ms, "500", 115, 600, send=True)
@@ -163,12 +165,15 @@ wire(play, 0, SF)
 loop = obj("loadmess loop 1", 320, 600)
 wire(loop, 0, SF)
 
-DAC = obj("dac~ 1 2", 20, 860, 120)
+DAC = obj("dac~ " + " ".join(str(c) for c in range(1, 33)), 20, 890, 400)
 
 SIGNALS = ["off", "pink noise", "sine", "clicks", "file left", "file right"]
 for k in range(2):
     x0, y0 = 20 + k * 200, 170
-    comment("Input %d = source %d" % (k + 1, k + 1), x0, y0, 180, 12, True)
+    comment("Test source %d" % (k + 1), x0, y0, 120, 12, True)
+    comment("to Feral input", x0, y0 + 118, 90)
+    dest = number(x0 + 95, y0 + 116, 1, 32, 50)
+    initial(dest, str(k + 1), x0 + 250, 630, send=True)
     menu = umenu(SIGNALS, x0, y0 + 26, 120)
     initial(menu, "0", x0, 630, send=True)
     comment("sine Hz", x0, y0 + 58, 55)
@@ -198,12 +203,18 @@ for k in range(2):
     wire(sel, 0, amp)
     wire(ramp, 0, amp, 1)
     wire(amp, 0, meter(x0 + 150, y0 + 26, 16, 82))
-    wire(amp, 0, DAC, k)
+    # To the Feral input picked (1 to 32; BlackHole 33 and up are Feral's outputs).
+    route = obj("gate~ 32", x0, 830, 90)
+    wire(dest, 0, route)
+    wire(amp, 0, route, 1)
+    for c in range(32):
+        wire(route, c, DAC, c)
 
-comment("Pick a signal per input. Feral's inputs are not limited, so keep the level low. "
+comment("Pick a signal and the Feral input it feeds (two on the same input add up). "
+        "Feral's inputs are not limited, so keep the level low. "
         "Max must play nothing else on channels 33-60 (BlackHole would add it into the meters).",
-        20, 300, 390, 11, lines_=3)
-comment("File: open a sound file, tick play; file left/right are its two channels.", 20, 350, 390, 11)
+        20, 318, 390, 11, lines_=4)
+comment("File: open a sound file, tick play; file left/right are its two channels.", 20, 384, 390, 11)
 
 # MARK: 2. Plan and engine
 
