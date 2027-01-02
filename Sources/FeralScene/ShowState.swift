@@ -945,6 +945,7 @@ public struct ShowState: Equatable {
             config.calculateDelays = g.calculateDelays
             config.calculateLevels = g.calculateLevels
             config.fixedLevelDB = g.fixedLevelDB
+            config.directAmbisonics = g.directAmbisonics
             return config
         }
         let lfe = system.lfeSpeakers.compactMap { outputOf[$0] }

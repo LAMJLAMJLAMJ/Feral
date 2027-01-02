@@ -574,8 +574,19 @@ public final class SpatialRenderer {
         var key = a
         key.acn = 0; key.gain = 1
         if let c = decoderCache, c.key == key, let m = c.decoders[g.config.name] { return m }
-        let panning = a.points.map { p in render(g, at: p.c, width: 0).0.map(Double.init) }
-        let m = Ambisonics.groupDecoder(order: a.order, panning: panning, speakers: g.points.count)
+        var direct: [[Double]]? = nil
+        if g.config.directAmbisonics {
+            // Each speaker's direction from the listener, turned back into the field's own frame.
+            let dirs = g.points.map { q -> (x: Double, y: Double, z: Double) in
+                let v = a.listener.polar(of: Position(q.x, q.y, q.z))
+                let az = v.azimuth * .pi / 180, el = v.elevation * .pi / 180
+                return Ambisonics.unrotate((cos(el) * cos(az), cos(el) * sin(az), sin(el)), yaw: a.yaw, pitch: a.pitch, roll: a.roll)
+            }
+            direct = Ambisonics.directDecoder(order: a.order, directions: dirs)
+        }
+        let m = direct ?? Ambisonics.groupDecoder(order: a.order,
+                                                  panning: a.points.map { p in render(g, at: p.c, width: 0).0.map(Double.init) },
+                                                  speakers: g.points.count)
         if decoderCache?.key != key { decoderCache = (key, [:]) }
         decoderCache?.decoders[g.config.name] = m
         return m

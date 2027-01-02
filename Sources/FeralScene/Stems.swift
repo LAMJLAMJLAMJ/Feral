@@ -170,6 +170,9 @@ public struct AmbisonicChannel: Equatable {
     public var points: [Position]
     /// Dual band: plain weights below this, max-rE above. None: max-rE at every frequency.
     public var crossoverHz: Double?
+    /// The field's turn (degrees) and the listener it is decoded round, for a direct decoder.
+    public var yaw: Double = 0, pitch: Double = 0, roll: Double = 0
+    public var listener = Listener()
 
     public init(order: Int, acn: Int, gain: Double, points: [Position], crossoverHz: Double? = nil) {
         self.order = order; self.acn = acn; self.gain = gain; self.points = points; self.crossoverHz = crossoverHz
@@ -312,7 +315,103 @@ public enum Ambisonics {
                               distance: max(distance, 0.5))
             return listener.point(polar)
         }
-        return AmbisonicChannel(order: min(max(order, 1), maxOrder), acn: acn, gain: gain, points: points)
+        var c = AmbisonicChannel(order: min(max(order, 1), maxOrder), acn: acn, gain: gain, points: points)
+        c.yaw = yaw; c.pitch = pitch; c.roll = roll; c.listener = listener
+        return c
+    }
+
+    /// Turns a direction back by yaw, then pitch, then roll: the inverse of `rotate`.
+    public static func unrotate(_ v: (x: Double, y: Double, z: Double), yaw: Double, pitch: Double, roll: Double)
+        -> (x: Double, y: Double, z: Double) {
+        let r = -roll * .pi / 180, p = -pitch * .pi / 180, a = -yaw * .pi / 180
+        let x1 = v.x * cos(a) - v.y * sin(a), y1 = v.x * sin(a) + v.y * cos(a), z1 = v.z
+        let x2 = x1 * cos(p) - z1 * sin(p), z2 = x1 * sin(p) + z1 * cos(p), y2 = y1
+        let y3 = y2 * cos(r) - z2 * sin(r), z3 = y2 * sin(r) + z2 * cos(r)
+        return (x2, y3, z3)
+    }
+
+    /// An energy-preserving decoder (EPAD, Zotter, Pomberger and Noisternig 2012) straight onto
+    /// speakers at these directions from the listener (x ahead, y left, z up, in the field's own
+    /// frame): D = Y (YᵀY)^-½ on orthonormal harmonics, max-rE weighted, as [speaker][ACN channel]
+    /// for SN3D input, scaled like groupDecoder. Needs at least as many speakers as channels; fewer
+    /// gives nil.
+    public static func directDecoder(order: Int, directions: [(x: Double, y: Double, z: Double)]) -> [[Double]]? {
+        let n = min(max(order, 1), maxOrder)
+        let c = channels(order: n)
+        let l = directions.count
+        guard l >= c else { return nil }
+        // Y: [speaker][channel], N3D (orthonormal up to 4π: SN3D times √(2l+1)).
+        let y: [[Double]] = directions.map { d in
+            let r = (d.x * d.x + d.y * d.y + d.z * d.z).squareRoot()
+            let h = harmonics(order: n, x: d.x / max(r, 1e-12), y: d.y / max(r, 1e-12), z: d.z / max(r, 1e-12))
+            return h.indices.map { h[$0] * Double(2 * degree($0) + 1).squareRoot() }
+        }
+        // G = YᵀY, then G^-½ by Jacobi eigenvalues.
+        var g = [[Double]](repeating: [Double](repeating: 0, count: c), count: c)
+        for row in y { for i in 0..<c { for j in 0..<c { g[i][j] += row[i] * row[j] } } }
+        guard let root = inverseSquareRoot(g) else { return nil }
+        let w = maxREWeights(order: n)
+        var m = [[Double]](repeating: [Double](repeating: 0, count: c), count: l)
+        for s in 0..<l {
+            for j in 0..<c {
+                var v = 0.0
+                for i in 0..<c { v += y[s][i] * root[i][j] }
+                // Back to SN3D input, then max-rE.
+                m[s][j] = v * Double(2 * degree(j) + 1).squareRoot() * w[degree(j)]
+            }
+        }
+        return normalised(m, channels: c)
+    }
+
+    /// A symmetric positive definite matrix's inverse square root (Jacobi eigenvalue method); nil when
+    /// it is singular.
+    static func inverseSquareRoot(_ a: [[Double]]) -> [[Double]]? {
+        let n = a.count
+        var m = a
+        var v = (0..<n).map { i in (0..<n).map { $0 == i ? 1.0 : 0.0 } }
+        for _ in 0..<100 {
+            var off = 0.0
+            for i in 0..<n { for j in (i + 1)..<n { off += m[i][j] * m[i][j] } }
+            if off < 1e-22 { break }
+            for p in 0..<n {
+                for q in (p + 1)..<n where abs(m[p][q]) > 1e-300 {
+                    let theta = (m[q][q] - m[p][p]) / (2 * m[p][q])
+                    let t = (theta >= 0 ? 1.0 : -1.0) / (abs(theta) + (theta * theta + 1).squareRoot())
+                    let cs = 1 / (t * t + 1).squareRoot(), sn = t * cs
+                    for k in 0..<n {
+                        let kp = m[k][p], kq = m[k][q]
+                        m[k][p] = cs * kp - sn * kq; m[k][q] = sn * kp + cs * kq
+                    }
+                    for k in 0..<n {
+                        let pk = m[p][k], qk = m[q][k]
+                        m[p][k] = cs * pk - sn * qk; m[q][k] = sn * pk + cs * qk
+                    }
+                    for k in 0..<n {
+                        let kp = v[k][p], kq = v[k][q]
+                        v[k][p] = cs * kp - sn * kq; v[k][q] = sn * kp + cs * kq
+                    }
+                }
+            }
+        }
+        let top = (0..<n).map { m[$0][$0] }.max() ?? 0
+        guard top > 0 else { return nil }
+        var r = [[Double]](repeating: [Double](repeating: 0, count: n), count: n)
+        for k in 0..<n {
+            let e = m[k][k]
+            guard e > top * 1e-10 else { return nil }
+            let s = 1 / e.squareRoot()
+            for i in 0..<n { for j in 0..<n { r[i][j] += v[i][k] * s * v[j][k] } }
+        }
+        return r
+    }
+
+    /// A decoder scaled so a plane wave's power, on average over every direction, is unity.
+    static func normalised(_ m: [[Double]], channels c: Int) -> [[Double]] {
+        var power = 0.0
+        for row in m { for ch in 0..<c { power += row[ch] * row[ch] / Double(2 * degree(ch) + 1) } }
+        guard power > 0 else { return m }
+        let scale = 1 / power.squareRoot()
+        return m.map { $0.map { $0 * scale } }
     }
 
     /// A speaker group's decoder for a field: [speaker][ACN channel], from the group's panning gains

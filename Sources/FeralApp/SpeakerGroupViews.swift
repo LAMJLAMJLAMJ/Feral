@@ -182,6 +182,13 @@ struct OutputGroupInspector: View {
                 Text(group.renderer.explanation)
             }
             Section(group.renderer.title) { settings }
+            if state.show.sourceGroups.contains(where: { $0.stem?.isAmbisonic == true }) {
+                Section("Ambisonics") {
+                    Toggle("Decode straight to these speakers", isOn: Binding(get: { group.directAmbisonics },
+                                                                             set: { v in set { $0.directAmbisonics = v } }))
+                        .help("On: ambisonic stems decode straight onto this group's speakers (energy-preserving), which suits an even sphere with at least as many speakers as channels (16 for 3rd order). Off: through virtual speakers and this group's panner (AllRAD), for any layout.")
+                }
+            }
             if group.renderer == .robinPlus {
                 AudienceAreasSection(model: model, areas: state.system.audience)
                 SpeakerSetsSection(model: model, state: state, group: group)

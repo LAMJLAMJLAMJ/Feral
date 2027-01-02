@@ -72,7 +72,7 @@ An ambisonic stem is decoded over 50 virtual speakers round the listener, and th
 
 - **Channels**: **AmbiX (ACN, SN3D)**, the default (IEM, SPARTA, Reaper), **ACN, N3D**, or **FuMa (W X Y Z, first order)** for old B-format recordings.
 - **Turn (yaw)**, **Tilt (pitch)** and **Roll** rotate the field. **Distance** is how far away the virtual speakers sit, which matters to Delay and DBAP groups.
-- **Dual band** (on for a new stem) decodes with plain weights below the **Crossover** and max-rE weights above it, at the same level either side. Plain weights keep the low end full and in phase; max-rE makes the high end sharper. The crossover starts at 400 Hz (100 Hz to 2 kHz): lower it for a big rig or a wide audience area, raise it for a small one. Turn **Dual band** off for max-rE at every frequency. Reverb sends and headphone PFL take the whole signal, from before the split.
+- **Dual band** (on for a new stem) decodes with plain weights below the **Crossover** and max-rE weights above it, at the same level either side. Plain weights keep the low end full and in phase; max-rE makes the high end sharper. The crossover starts at 400 Hz (100 Hz to 2 kHz): lower it for a big rig or a wide audience area, raise it for a small one. Turn **Dual band** off for max-rE at every frequency. On an even sphere, turn on **Decode straight to these speakers** in the speaker group ([Speakers](07-speakers.md#ambisonics)). Reverb sends and headphone PFL take the whole signal, from before the split.
 - **Editing**: which channel the fields below edit.
 
 Only W feeds the reverb room, with no early reflections, and only W plays in **PFL**. In a Delay group the stem plays without delays, since a decoded field has no single position to time from.

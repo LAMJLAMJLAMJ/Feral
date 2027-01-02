@@ -195,6 +195,51 @@ final class StemTests: XCTestCase {
         XCTAssertNil(state.sourceConfig(state.source(g.sources[1])!).reverb, "only W feeds a room")
     }
 
+    func testDirectDecoderOnASphereKeepsWEvenAndWavesWhereTheyCome() throws {
+        // The Sphere layout preset: 26 speakers in rings, at 6 m round a listener 1.2 m up.
+        let listener = Listener(position: Position(0, 0, 1.2))
+        let slots = try LayoutPreset.slots(layers: "1@-90, 4@-45, 8@0, 8@35, 4@65, 1@90", centreFront: false)
+        let speakers = slots.enumerated().map { k, s in
+            Speaker(number: k + 1, output: k + 1, position: listener.point(Polar(azimuth: s.azimuth, elevation: s.elevation, distance: 6)))
+        }
+        var system = SystemLayer(speakers: speakers)
+        system.listener = listener
+        var state = ShowState(show: Show(name: "Sphere"), system: system)
+        var sphere = SpeakerGroup(number: 1, name: "Sphere", renderer: .vbap, speakers: speakers.map(\.id))
+        sphere.directAmbisonics = true
+        try state.apply(.setGroup(group: sphere))
+        let g = try add(Stem(format: "ambisonic", order: 3), to: &state, ring: sphere)
+        var base = EngineConfig()
+        base.inputs = 16; base.outputs = 26
+        let taps = try SpatialRenderer(config: state.engineConfig(base: base)).allTaps
+        // W alone (an omni): every speaker plays, within 5 dB, each ring alike.
+        var w = [Double](repeating: 0, count: 26)
+        for t in taps[0] { w[t.output] += Double(t.gain) }
+        let db = w.map { 20 * log10(abs($0)) }
+        XCTAssertLessThan(db.max()! - db.min()!, 5)
+        for ring in [1..<5, 5..<13, 13..<21, 21..<25] {
+            XCTAssertLessThan(db[ring].max()! - db[ring].min()!, 0.1, "ring \(ring)")
+        }
+        // A plane wave comes out loudest on the speaker it comes from, at about unity power.
+        for k in [5, 9, 14, 25] {
+            let d = listener.polar(of: speakers[k].position)
+            let az = d.azimuth * .pi / 180, el = d.elevation * .pi / 180
+            let y = Ambisonics.harmonics(order: 3, x: cos(el) * cos(az), y: cos(el) * sin(az), z: sin(el))
+            var out = [Double](repeating: 0, count: 26)
+            for (ch, t) in taps.enumerated() where ch < 16 { for tap in t { out[tap.output] += Double(tap.gain) * y[ch] } }
+            XCTAssertEqual(out.indices.max { out[$0] < out[$1] }, k, "speaker \(k + 1)")
+            XCTAssertEqual(10 * log10(out.reduce(0) { $0 + $1 * $1 }), 0, accuracy: 1.5)
+        }
+        // Turning the field by 45° to the left: a wave from 22.5° now comes from 67.5°.
+        for c in state.placingStem(state.sourceGroup(g.id)!, azimuth: 45) { try state.apply(c) }
+        let turned = try SpatialRenderer(config: state.engineConfig(base: base)).allTaps
+        let a = 22.5 * Double.pi / 180
+        let y = Ambisonics.harmonics(order: 3, x: cos(a), y: sin(a), z: 0)
+        var out = [Double](repeating: 0, count: 26)
+        for (ch, t) in turned.enumerated() where ch < 16 { for tap in t { out[tap.output] += Double(tap.gain) * y[ch] } }
+        XCTAssertEqual(listener.polar(of: speakers[out.indices.max { out[$0] < out[$1] }!].position).azimuth, 67.5, accuracy: 0.1)
+    }
+
     func testRemovingAChannelLeavesAPlainGroup() throws {
         var (state, ring) = try ringShow()
         let g = try add(Stem(format: "quad"), to: &state, ring: ring)

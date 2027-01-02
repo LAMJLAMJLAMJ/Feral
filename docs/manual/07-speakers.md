@@ -47,6 +47,10 @@ An output group is a set of speakers and the algorithm that pans sources over th
 - **Pan**: **Pan law** (3 dB constant power, 4.5 dB or 6 dB linear).
 - **Dimensions**: every algorithm can be **2D** (only the plan counts and height is ignored) or **3D**. VBAP picks 2D by itself when its speakers are all at about one height.
 
+### Ambisonics
+
+When the show has an ambisonic stem, a group's inspector has an **Ambisonics** section. **Decode straight to these speakers** decodes the stem straight onto the group's own speakers (an energy-preserving decoder) instead of through virtual speakers and the group's algorithm. Use it for an even sphere, such as the **Sphere** layout preset, with at least as many speakers as the stem has channels (16 for 3rd order). Leave it off for any other layout.
+
 ## The LFE group
 
 Always at the top of the output groups; it cannot be deleted. It holds the subs, fed by each source's **LFE send** (inspector **Sends > LFE send**, or the LFE column of the Sends window). Tick subs in its **Subs** section or in a speaker's inspector. Its **Algorithm**:
