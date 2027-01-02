@@ -268,6 +268,7 @@ private struct EarlyCell: View {
                         .textFieldStyle(.plain).multilineTextAlignment(.center).font(.caption.monospacedDigit())
                         .onAppear { text = shown(p) }
                         .onChange(of: p) { _, new in text = shown(new) }
+                        .onChange(of: mode) { _, _ in text = shown(p) }
                         .onSubmit { commit(p) }
                 }
             case .mute:
