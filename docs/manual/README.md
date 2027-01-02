@@ -7,6 +7,7 @@ The manual describes what is on `main`. When a feature is added or changed, its 
 ## Contents
 
 1. [How Feral fits together](01-overview.md): the engine, the app, the show file, and the words used in this manual
+   - [Signal flow](18-signal-flow.md): diagrams of the whole path, the reverb and active acoustics
 2. [Installing and updating](02-install.md): build, install, update, start and stop the engine
 3. [The sound card and the patch](03-audio-setup.md): choosing the device, patching inputs and outputs, engine.json basics
 4. [The main window](04-main-window.md): sidebar, plan, height view, meters, inspector, mixer, sends

@@ -28,6 +28,8 @@ Besides the app, you can drive the engine from **Terminal** (`feral-cli`), from 
 
 ## The signal path
 
+The [Signal flow](18-signal-flow.md) page has this as diagrams, with the reverb and room mics.
+
 For each source, in order: the card input, the **Patch**, then trim, polarity and input delay, the **gate**, **EQ** and **compressor**, the fader and mute, then the sends to output groups (each group's algorithm works out a level, and for Delay and Robin Plus a delay, per speaker), the LFE send and the reverb send. Each speaker then adds its system layer (alignment delay, EQ, trim, polarity, limiter, mute) and goes out through the **Patch** to a card output.
 
 ## Where things are kept
