@@ -78,16 +78,23 @@ public struct Stem: Codable, Equatable {
     /// channels' positions less this (so moving every channel together moves the centre with them).
     /// None: the listener is the centre.
     public var centreOffset: Position?
+    /// An ambisonic stem's decoder: dual band (plain weights below `crossoverHz`, max-rE above, at
+    /// the same energy), or max-rE at every frequency.
+    public var dualBand: Bool
+    public var crossoverHz: Double
+    public static let crossoverRange = 100.0...2000.0
 
     public init(format: String, order: Int = 1, channelOrder: StemChannelOrder = .smpte,
                 normalisation: AmbisonicNormalisation = .sn3d, spreadPercent: Double = 100, roll: Double = 0,
-                centreOffset: Position? = nil) {
+                centreOffset: Position? = nil, dualBand: Bool = true, crossoverHz: Double = 400) {
         self.format = format; self.order = order; self.channelOrder = channelOrder
         self.normalisation = normalisation; self.spreadPercent = spreadPercent; self.roll = roll
-        self.centreOffset = centreOffset
+        self.centreOffset = centreOffset; self.dualBand = dualBand; self.crossoverHz = crossoverHz
     }
 
-    enum CodingKeys: String, CodingKey { case format, order, channelOrder, normalisation, spreadPercent, roll, centreOffset }
+    enum CodingKeys: String, CodingKey {
+        case format, order, channelOrder, normalisation, spreadPercent, roll, centreOffset, dualBand, crossoverHz
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -98,6 +105,8 @@ public struct Stem: Codable, Equatable {
         spreadPercent = try c.decodeIfPresent(Double.self, forKey: .spreadPercent) ?? 100
         roll = try c.decodeIfPresent(Double.self, forKey: .roll) ?? 0
         centreOffset = try c.decodeIfPresent(Position.self, forKey: .centreOffset)
+        dualBand = try c.decodeIfPresent(Bool.self, forKey: .dualBand) ?? true
+        crossoverHz = try c.decodeIfPresent(Double.self, forKey: .crossoverHz) ?? 400
     }
 
     public var isAmbisonic: Bool { format == Self.ambisonicFormat }
@@ -159,9 +168,11 @@ public struct AmbisonicChannel: Equatable {
     public var gain: Double
     /// The virtual speakers, in Ambisonics.directions' order.
     public var points: [Position]
+    /// Dual band: plain weights below this, max-rE above. None: max-rE at every frequency.
+    public var crossoverHz: Double?
 
-    public init(order: Int, acn: Int, gain: Double, points: [Position]) {
-        self.order = order; self.acn = acn; self.gain = gain; self.points = points
+    public init(order: Int, acn: Int, gain: Double, points: [Position], crossoverHz: Double? = nil) {
+        self.order = order; self.acn = acn; self.gain = gain; self.points = points; self.crossoverHz = crossoverHz
     }
 }
 
@@ -227,13 +238,30 @@ public enum Ambisonics {
         }
     }()
 
+    /// Max-rE weights for an order, one per degree.
+    public static func maxREWeights(order: Int) -> [Double] {
+        let n = min(max(order, 0), maxOrder)
+        let rE: Double = cos(137.9 / (Double(n) + 1.51) * Double.pi / 180)
+        return (0...n).map { legendre($0, rE) }
+    }
+
+    /// A dual-band decoder's gains on each degree's channels, below and above the crossover, on top
+    /// of the max-rE decoder: above, max-rE as it is; below, plain (equal) weights at the same energy
+    /// (Σ(2l+1)w² equal), so the level is the same either side.
+    public static func dualBand(order: Int) -> [(low: Double, high: Double)] {
+        let w = maxREWeights(order: order)
+        var rE = 0.0, plain = 0.0
+        for (l, x) in w.enumerated() { rE += Double(2 * l + 1) * x * x; plain += Double(2 * l + 1) }
+        let c = (rE / plain).squareRoot()
+        return w.map { (low: c / $0, high: 1) }
+    }
+
     /// The decoder for an order: [virtual speaker][ACN channel], for SN3D input. Max-rE weighted, with
     /// a plane wave's energy over the virtual speakers at unity.
     public static func decoder(order: Int) -> [[Double]] {
         let n = min(max(order, 0), maxOrder)
         let k = Double(virtualSpeakers)
-        let rE: Double = cos(137.9 / (Double(n) + 1.51) * Double.pi / 180)
-        let w: [Double] = (0...n).map { legendre($0, rE) }
+        let w = maxREWeights(order: n)
         var sum = 0.0
         for l in 0...n { sum += Double(2 * l + 1) * w[l] * w[l] }
         let energy: Double = sum / k

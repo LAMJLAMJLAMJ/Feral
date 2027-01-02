@@ -318,8 +318,14 @@ struct InputRuntime {
     float ez1[FERAL_BUS_EQ_BANDS] = {}, ez2[FERAL_BUS_EQ_BANDS] = {};
     float lz1[FERAL_BUS_EQ_BANDS] = {}, lz2[FERAL_BUS_EQ_BANDS] = {};
     float earlyGain = 1, lateGain = 1;
+    // A dual-band input's crossover sections now, their state and the band gains now.
+    feral_biquad dual[FERAL_DUAL_SECTIONS];
+    float dz1[FERAL_DUAL_SECTIONS] = {}, dz2[FERAL_DUAL_SECTIONS] = {};
+    float dualLow = 1, dualHigh = 1;
+    bool dualOn = false;
 
     InputRuntime() {
+        for (auto &b : dual) b = {1, 0, 0, 0, 0};
         for (auto &b : earlyEQ) b = {1, 0, 0, 0, 0};
         for (auto &b : lateEQ) b = {1, 0, 0, 0, 0};
         for (auto &b : key) b = {1, 0, 0, 0, 0};
@@ -624,6 +630,10 @@ feral_input_params feral_input_defaults(void) {
     p.late_gain = 1;
     for (auto &b : p.early_eq) b = kFlat;
     for (auto &b : p.late_eq) b = kFlat;
+    p.dual_band = 0;
+    p.dual_low = 1;
+    p.dual_high = 1;
+    for (auto &b : p.dual_split) b = kFlat;
     return p;
 }
 
@@ -1522,7 +1532,7 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         hasEQ[in] = eq;
         busy[in] = raw[in] && (eq || delayed || p.trim != 1 || r.trim != 1 || p.comp_threshold > 0 || p.multiband ||
                                r.split || p.comp_makeup != 1 || r.makeup != 1 || p.gate_open > 0 || r.gateGain != 1 ||
-                               p.buses != 0);
+                               p.buses != 0 || p.dual_band != 0 || r.dualOn);
         core->lateSources[in] = nullptr;
         if (!busy[in]) {
             core->inputSources[in] = raw[in];
@@ -1734,6 +1744,29 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         if (p.buses == 0) {
             core->lateSources[in] = y;
             if (r.earlyGain != 1 || r.lateGain != 1) r.earlyGain = r.lateGain = 1;
+            if (p.dual_band != 0) {
+                // The room sends keep the whole signal; the taps get the two bands' weights.
+                float *late = core->lateScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES;
+                std::copy(y, y + frames, late);
+                core->lateSources[in] = late;
+                if (!r.dualOn) {
+                    // Starting: the new crossover at once (from silence), the gains from where they are.
+                    r.dualOn = true;
+                    std::copy(p.dual_split, p.dual_split + FERAL_DUAL_SECTIONS, r.dual);
+                    std::fill(r.dz1, r.dz1 + FERAL_DUAL_SECTIONS, 0.0f);
+                    std::fill(r.dz2, r.dz2 + FERAL_DUAL_SECTIONS, 0.0f);
+                    r.dualLow = r.dualHigh = 1;
+                }
+                float high[FERAL_MAX_FRAMES];
+                std::copy(y, y + frames, high);
+                runEQ(r.dual, r.dz1, r.dz2, p.dual_split, 2, y, frames);
+                runEQ(r.dual + 2, r.dz1 + 2, r.dz2 + 2, p.dual_split + 2, 2, high, frames);
+                rampGain(y, r.dualLow, p.dual_low, frames);
+                rampGain(high, r.dualHigh, p.dual_high, frames);
+                for (int n = 0; n < frames; ++n) y[n] += high[n];
+            } else {
+                r.dualOn = false;
+            }
             continue;
         }
         float *late = core->lateScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES;

@@ -88,6 +88,42 @@ final class RenderCoreTests: XCTestCase {
         for k in 0..<3 { XCTAssertEqual(r[k], 10.48, accuracy: 0.05) }
     }
 
+    func testDualBandWeighsTheBandsEitherSideOfTheCrossover() throws {
+        // Three inputs with a 400 Hz crossover: low band only, high band only, and both at unity.
+        let core = RenderCore(sampleRate: 48_000)
+        let state = RenderState(inputs: 3, outputs: 3)
+        for k in 0..<3 { state.addGain(input: k, output: k, gain: 1) }
+        for (k, g) in [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].enumerated() {
+            var p = InputParams()
+            p.setDualBand(low: g.0, high: g.1, hz: 400, sampleRate: 48_000)
+            state.setInput(k, p)
+        }
+        try core.publish(state)
+        func rms(_ hz: Double) -> [Double] {
+            var phase = 0.0
+            var sums = [0.0, 0.0, 0.0]
+            let out = TestBuffers(channels: 3, frames: 256)
+            for block in 0..<80 {
+                let start = phase
+                render(core.pointer, TestBuffers(channels: 3, frames: 256) { _, n in
+                    Float(sin(start + 2 * .pi * hz * Double(n) / 48_000))
+                }, out)
+                phase += 2 * .pi * hz * 256 / 48_000
+                if block >= 40 { for c in 0..<3 { for n in 0..<256 { sums[c] += Double(out[c][n] * out[c][n]) } } }
+            }
+            return sums.map { ($0 / (40 * 256)).squareRoot() * 2.0.squareRoot() }
+        }
+        let low = rms(50), high = rms(5000)
+        XCTAssertEqual(low[0], 1, accuracy: 0.02, "the low band passes 50 Hz")
+        XCTAssertLessThan(low[1], 0.01, "the high band takes none of it")
+        XCTAssertLessThan(high[0], 0.01)
+        XCTAssertEqual(high[1], 1, accuracy: 0.02)
+        // Both at unity: the bands add back up flat (an all-pass).
+        XCTAssertEqual(low[2], 1, accuracy: 0.02)
+        XCTAssertEqual(high[2], 1, accuracy: 0.02)
+        XCTAssertEqual(rms(400)[2], 1, accuracy: 0.02)
+    }
+
     func testGateClosesHoldsAndOpensWithItsLinkedPartner() throws {
         let core = RenderCore(sampleRate: 48_000)
         let state = RenderState(inputs: 2, outputs: 2)

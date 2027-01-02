@@ -88,6 +88,25 @@ final class StemTests: XCTestCase {
         XCTAssertEqual(state.stemFront(state.sourceGroup(g.id)!)!.azimuth, 90, accuracy: 0.01)
     }
 
+    func testDualBandKeepsTheEnergyAndDefaultsOn() throws {
+        for order in 1...3 {
+            let w = Ambisonics.maxREWeights(order: order)
+            let d = Ambisonics.dualBand(order: order)
+            var above = 0.0, below = 0.0
+            for l in 0...order {
+                above += Double(2 * l + 1) * pow(w[l] * d[l].high, 2)
+                below += Double(2 * l + 1) * pow(w[l] * d[l].low, 2)
+            }
+            XCTAssertEqual(above, below, accuracy: 1e-9, "order \(order): the same energy either side")
+            // Below, every degree has the same weight.
+            for l in 1...order { XCTAssertEqual(w[l] * d[l].low, w[0] * d[0].low, accuracy: 1e-9) }
+        }
+        XCTAssertTrue(Stem(format: Stem.ambisonicFormat).dualBand)
+        XCTAssertEqual(Stem(format: Stem.ambisonicFormat).crossoverHz, 400)
+        let old = try JSONDecoder().decode(Stem.self, from: Data(#"{"format":"ambisonic","order":2}"#.utf8))
+        XCTAssertTrue(old.dualBand)
+    }
+
     func testMovingABedMovesItsCentreAndKeepsItsShape() throws {
         var (state, ring) = try ringShow()
         let g = try add(Stem(format: "5.1"), to: &state, ring: ring)

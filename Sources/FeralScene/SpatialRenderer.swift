@@ -344,6 +344,10 @@ public final class SpatialRenderer {
                 params.earlyEQ = b.earlyEQ.prefix(InputParams.busBands).map { Biquad($0, sampleRate: sampleRate) }
                 params.lateEQ = b.lateEQ.prefix(InputParams.busBands).map { Biquad($0, sampleRate: sampleRate) }
             }
+            if let a = source.ambisonic, let hz = a.crossoverHz {
+                let w = Ambisonics.dualBand(order: a.order)[Ambisonics.degree(a.acn)]
+                params.setDualBand(low: w.low, high: w.high, hz: hz, sampleRate: sampleRate)
+            }
             if !params.isPlain { state.setInput(source.input - 1, params) }
         }
         addReverb(to: state)

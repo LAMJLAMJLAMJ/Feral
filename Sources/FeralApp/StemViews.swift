@@ -94,6 +94,16 @@ struct StemSection: View {
                     Typed(value: stem.roll, range: -180...180, step: 1, unit: "°") { v in var s = stem; s.roll = v; model.setStem(group, s) }
                 }
                 .help("Rolls the sound field round its front axis")
+                Toggle("Dual band", isOn: Binding(get: { stem.dualBand }, set: { var s = stem; s.dualBand = $0; model.setStem(group, s) }))
+                    .help("On: plain decoding below the crossover and max-rE above it, at the same level. Off: max-rE at every frequency.")
+                if stem.dualBand {
+                    LabeledContent("Crossover") {
+                        Typed(value: stem.crossoverHz, range: Stem.crossoverRange, step: 10, unit: "Hz") { v in
+                            var s = stem; s.crossoverHz = v; model.setStem(group, s)
+                        }
+                    }
+                    .help("Where the decoder changes from plain to max-rE weights: lower for a big rig or a wide listening area, higher for a small one")
+                }
             }
             LabeledContent("Distance") {
                 Typed(value: front.distance, range: 0.5...max(50, (front.distance * 1.5).rounded()), step: 0.1, unit: "m", typedMax: 1000) {

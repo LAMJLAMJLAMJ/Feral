@@ -838,6 +838,11 @@ public struct ShowState: Equatable {
         c.ambisonic = Ambisonics.channel(member: index, order: stem.order, normalisation: stem.normalisation,
                                          yaw: front.azimuth, pitch: front.elevation, roll: stem.roll,
                                          distance: front.distance, listener: system.listener)
+        if stem.dualBand {
+            c.ambisonic?.crossoverHz = min(max(stem.crossoverHz, Stem.crossoverRange.lowerBound), Stem.crossoverRange.upperBound)
+            // W's low band is turned down to match the max-rE energy; its LFE send makes up for it.
+            if let db = c.lfeDB { c.lfeDB = db - 20 * log10(Ambisonics.dualBand(order: stem.order)[0].low) }
+        }
         if var r = c.reverb { r.earlyDB = nil; c.reverb = r }
         return c
     }

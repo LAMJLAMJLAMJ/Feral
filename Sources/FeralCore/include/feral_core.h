@@ -142,6 +142,8 @@ typedef struct feral_comp_band {
 /// EQ sections on each of a mic's two buses (feral_input_params.buses): L-Acoustics' calibration
 /// uses 4 for flattening, 8 shared against feedback and 4 shared for the room presets.
 #define FERAL_BUS_EQ_BANDS 16
+/// A dual-band input's crossover: two low-pass sections, then two high-pass (Linkwitz-Riley).
+#define FERAL_DUAL_SECTIONS 4
 
 /// One input's processing before it reaches any tap or its delay line: delay, trim and polarity,
 /// a gate or expander, EQ, then a compressor.
@@ -197,6 +199,14 @@ typedef struct feral_input_params {
     float late_gain;
     feral_biquad early_eq[FERAL_BUS_EQ_BANDS];
     feral_biquad late_eq[FERAL_BUS_EQ_BANDS];
+    /// Non-zero splits the processed input at a crossover (dual_split: low-pass twice, high-pass
+    /// twice, so the two add back up in phase) and adds the low band times dual_low to the high band
+    /// times dual_high: an ambisonic channel's dual-band decoder weights. Gains ramp over one buffer.
+    /// The input's room sends carry it from before the split.
+    int dual_band;
+    float dual_low;
+    float dual_high;
+    feral_biquad dual_split[FERAL_DUAL_SECTIONS];
 } feral_input_params;
 
 /// An input with no processing: flat EQ, no compressor, no link.

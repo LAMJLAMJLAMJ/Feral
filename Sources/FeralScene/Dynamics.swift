@@ -304,6 +304,21 @@ public struct InputParams: Equatable {
     public var earlyEQ: [Biquad] = []
     public var lateEQ: [Biquad] = []
     public static let busBands = Int(FERAL_BUS_EQ_BANDS)
+    /// An ambisonic channel's dual-band weights (see feral_input_params.dual_band): linear gains below
+    /// and above the crossover, and its four sections.
+    public var dualBand = false
+    public var dualLow: Float = 1
+    public var dualHigh: Float = 1
+    public var dualSplit: [Biquad] = []
+
+    /// Sets the dual-band weights: `low` below `hz`, `high` above (Linkwitz-Riley, 4th order).
+    public mutating func setDualBand(low: Double, high: Double, hz: Double, sampleRate: Double) {
+        let f = min(max(hz, 20), sampleRate * 0.45)
+        let lp = Biquad(EQBand(.lowPass, hz: f), sampleRate: sampleRate), hp = Biquad(EQBand(.highPass, hz: f), sampleRate: sampleRate)
+        dualBand = true
+        dualLow = Float(low); dualHigh = Float(high)
+        dualSplit = [lp, lp, hp, hp]
+    }
 
     /// One multiband band: linear threshold (0 off), ratio, per-sample follower factors, linear gain.
     public struct Band: Equatable {
@@ -363,7 +378,7 @@ public struct InputParams: Equatable {
 
     public var isPlain: Bool {
         eq.allSatisfy { $0 == .flat } && threshold == 0 && makeup == 1 && !multiband && delay == 0 && trim == 1 && gateOpen == 0
-            && !buses
+            && !buses && !dualBand
     }
 
     var cValue: feral_input_params {
@@ -414,6 +429,15 @@ public struct InputParams: Equatable {
         withUnsafeMutableBytes(of: &p.late_eq) { raw in
             let sections = raw.bindMemory(to: feral_biquad.self)
             for (i, b) in lateEQ.prefix(InputParams.busBands).enumerated() {
+                sections[i] = feral_biquad(b0: b.b0, b1: b.b1, b2: b.b2, a1: b.a1, a2: b.a2)
+            }
+        }
+        p.dual_band = dualBand ? 1 : 0
+        p.dual_low = dualLow
+        p.dual_high = dualHigh
+        withUnsafeMutableBytes(of: &p.dual_split) { raw in
+            let sections = raw.bindMemory(to: feral_biquad.self)
+            for (i, b) in dualSplit.prefix(Int(FERAL_DUAL_SECTIONS)).enumerated() {
                 sections[i] = feral_biquad(b0: b.b0, b1: b.b1, b2: b.b2, a1: b.a1, a2: b.a2)
             }
         }
