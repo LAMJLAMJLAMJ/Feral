@@ -127,6 +127,20 @@ final class MonitorTests: XCTestCase {
         }
     }
 
+    func testPFLHearsADualBandInputFromBeforeItsSplit() throws {
+        let core = RenderCore(sampleRate: 48_000)
+        let s = RenderState(inputs: 2, outputs: 4)
+        s.addGain(input: 0, output: 0, gain: 1)
+        var p = InputParams()
+        p.setDualBand(low: 0.25, high: 1, hz: 400, sampleRate: 48_000)
+        s.setInput(0, p)
+        try core.publish(s)
+        core.setMonitor(left: 2, right: 3, gain: 1, speakers: [])
+        core.setListen(input: 0, solo: false, pflLeft: 1, pflRight: 0)
+        let r = run(core, blocks: 10)
+        for t in 0..<r.left.count { XCTAssertEqual(r.left[t], r.inputs[0][t], accuracy: 1e-6) }
+    }
+
     func testOffLeavesTheOutputsAlone() throws {
         let c = try core([MonitorSpeaker(output: 0, gain: 1, delay: 0, left: [1], right: [1])])
         c.setMonitor(left: nil, right: nil, gain: 1, speakers: [])

@@ -2149,7 +2149,10 @@ void renderMonitor(feral_core *core, float *const *outputs, int rendered, int fr
         if (left) std::fill(left, left + frames, 0.0f);
         if (right) std::fill(right, right + frames, 0.0f);
         for (int in = 0; in < lines; ++in) {
-            const float *x = core->inputSources[in];
+            // A dual-band input is heard from before its split (the room sends' copy), so its low
+            // band isn't turned down.
+            const float *x = core->inputRuntime[in].dualOn && core->lateSources[in] ? core->lateSources[in]
+                                                                                   : core->inputSources[in];
             if (!x) continue;
             const float gl = core->pflLeft[in].load(std::memory_order_relaxed) * m->gain;
             const float gr = core->pflRight[in].load(std::memory_order_relaxed) * m->gain;
