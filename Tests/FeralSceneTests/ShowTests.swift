@@ -66,6 +66,22 @@ final class ShowTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Command.self, from: json), .setSourceGroup(group: group))
     }
 
+    func testResetEverything() throws {
+        var state = try imported()
+        XCTAssertFalse(state.show.sources.isEmpty)
+        var kept = state
+        XCTAssertEqual(try kept.apply(.resetShow(keepSpeakers: true)), .layout(crossfade: true))
+        XCTAssertTrue(kept.show.sources.isEmpty && kept.show.snapshots.isEmpty && kept.show.cues.isEmpty && kept.show.rooms.isEmpty)
+        XCTAssertEqual(kept.show.groups, state.show.groups)
+        XCTAssertEqual(kept.system, state.system)
+        XCTAssertEqual(kept.show.name, "Test")
+        try state.apply(.resetShow(keepSpeakers: false))
+        XCTAssertEqual(state, ShowState(show: Show(name: "Test")))
+        // It journals and replays like any command.
+        let data = try JSONEncoder().encode(Command.resetShow(keepSpeakers: true))
+        XCTAssertEqual(try JSONDecoder().decode(Command.self, from: data), .resetShow(keepSpeakers: true))
+    }
+
     func testPolarRoundTrip() {
         let p = Position(-3, 4, 0)
         XCTAssertEqual(p.polar.azimuth, atan2(3.0, 4.0) * 180 / .pi, accuracy: 1e-9, "positive azimuth is to the left (-x)")

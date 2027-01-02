@@ -23,6 +23,15 @@ From left to right: the **sidebar**, the **plan** with the **output meters** abo
 
 The **Window** menu also has Mixer in its own window (⌥⌘X), **Taps** (⌥⌘L) and **Active Acoustics** (⌥⌘A).
 
+## Reset Everything
+
+**File > Reset Everything…** starts again from an empty show. It asks first, with two choices:
+
+- **Reset everything** removes every source, source group, snapshot, cue, reverb room, motion clip, control mapping, the calibration, and also the speakers, output groups, LFE group, listener, audience areas and speaker sets.
+- **Reset, but keep the speakers and output groups** removes the same things but keeps the speaker system (speakers, output groups, LFE group, listener, audience areas and speaker sets).
+
+Both also set the Master and Reverb faders back to 0 dB, stop fades and motion clips, clear solo and PFL, and **clear the patch**: every input, output and Binaural L/R is unpatched in **Audio > Patch**. The sound card stays as it is, and the show keeps its name. A reset can't be undone; **Save** (⌘S) writes it to the show file.
+
 ## Sidebar
 
 At the top, the **GO panel**: the NOW and NEXT cue, **GO** (⌘↩) and **Stop** fades (⌘.).

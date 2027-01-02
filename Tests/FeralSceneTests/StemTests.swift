@@ -159,6 +159,16 @@ final class StemTests: XCTestCase {
         XCTAssertEqual(state.sourceGroup(g.id)!.sources.count, 3)
     }
 
+    func testResetClearsMultichannelSources() throws {
+        var (state, ring) = try ringShow()
+        _ = try add(Stem(format: "7.1.4"), to: &state, ring: ring)
+        _ = try add(Stem(format: "ambisonic", order: 1), to: &state, ring: ring, first: 13)
+        try state.apply(.resetShow(keepSpeakers: true))
+        XCTAssertTrue(state.show.sources.isEmpty)
+        XCTAssertTrue(state.show.sourceGroups.isEmpty)
+        XCTAssertFalse(state.system.speakers.isEmpty)
+    }
+
     func testStemRoundTripsThroughJSON() throws {
         let g = SourceGroup(number: 1, name: "Amb", sources: [UUID()], stem: Stem(format: "ambisonic", order: 2, normalisation: .n3d, roll: 10))
         let back = try JSONDecoder().decode(SourceGroup.self, from: JSONEncoder().encode(g))
