@@ -429,6 +429,15 @@ final class Engine {
             var side: (Float, Float) = (0.7071, 0.7071)
             if let g = scene.show.sourceGroups.first(where: { $0.stereo && $0.sources.prefix(2).contains(id) }), g.sources.count >= 2 {
                 side = g.sources[0] == id ? (1, 0) : (0, 1)
+            } else if let m = scene.stem(of: id) {
+                // A bed's channels go left, right or to both by their side; an ambisonic stem plays
+                // its W (omni) channel in the middle and nothing else.
+                if m.stem.isAmbisonic {
+                    if m.index > 0 { side = (0, 0) }
+                } else if m.index < m.stem.slots.count, !m.stem.slots[m.index].lfe {
+                    let az = m.stem.slots[m.index].azimuth
+                    if az > 5 && az < 175 { side = (1, 0) } else if az < -5 && az > -175 { side = (0, 1) }
+                }
             }
             let i = s.input - 1
             pfl[i] = (min(1, pfl[i].0 + side.0), min(1, pfl[i].1 + side.1))

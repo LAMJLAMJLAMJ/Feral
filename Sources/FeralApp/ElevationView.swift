@@ -262,7 +262,7 @@ struct ElevationView: View {
     }
 
     private func drawSources(_ ctx: GraphicsContext, _ f: Frame) {
-        for s in state.show.sources {
+        for s in state.show.sources where !state.isHiddenStemMember(s.id) {
             var p = s.position
             if let drag, drag.target == .source(s.id) { p = drag.position }
             let c = f.point(across(p), p.z)
@@ -290,7 +290,8 @@ struct ElevationView: View {
             let c = f.point(across(p), p.z)
             return hypot(c.x - point.x, c.y - point.y)
         }
-        if let s = state.show.sources.min(by: { distance($0.position) < distance($1.position) }), distance(s.position) <= 12 {
+        if let s = state.show.sources.filter({ !state.isHiddenStemMember($0.id) }).min(by: { distance($0.position) < distance($1.position) }),
+           distance(s.position) <= 12 {
             return .source(s.id)
         }
         if let s = state.system.speakers.min(by: { distance($0.position) < distance($1.position) }), distance(s.position) <= 9 {

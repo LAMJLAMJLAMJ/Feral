@@ -344,22 +344,82 @@ final class EngineModel: ObservableObject {
     func withStereoPartners(_ ids: [UUID]) -> [UUID] {
         guard let state else { return ids }
         var all = Set(ids)
-        for id in ids { if let p = state.stereoPartner(of: id) { all.insert(p) } }
+        for id in ids { all.formUnion(state.linkedMembers(of: id)) }
         return state.show.sources.map(\.id).filter { all.contains($0) }
     }
 
-    /// The stereo pair a source is a side of: the pair's group, its left and right.
-    func stereoPair(of source: UUID) -> (group: SourceGroup, left: Source, right: Source)? {
-        guard let state, let g = state.show.sourceGroups.first(where: { $0.stereo && $0.sources.prefix(2).contains(source) }),
-              let pair = state.stereoPair(g) else { return nil }
-        return (g, pair.left, pair.right)
+    /// The multichannel stem a source is a channel of.
+    func stem(of source: UUID) -> (group: SourceGroup, stem: Stem, index: Int)? { state?.stem(of: source) }
+
+    /// Adds a multichannel source: one source per channel on consecutive free Feral inputs (or the
+    /// first free ones when there is no run long enough), facing ahead at 5 m, grouped as one. Returns
+    /// its first channel's id (the source the lists show for it).
+    @discardableResult
+    func addStem(_ stem: Stem) -> UUID? {
+        guard let state else { return nil }
+        let used = Set(state.show.sources.map(\.input))
+        let count = max(feralInputs, 1)
+        let free = (1...count).filter { !used.contains($0) }
+        let n = stem.channelCount
+        guard n > 0, free.count >= n else {
+            lastError = "A \(stem.title) source needs \(n) free Feral inputs; raise the count in Audio > Patch."
+            return nil
+        }
+        let run = free.first { f in (0..<n).allSatisfy { free.contains(f + $0) } }
+        let inputs = run.map { f in (0..<n).map { f + $0 } } ?? Array(free.prefix(n))
+        let sends = state.show.sources.last?.sends ?? state.show.groups.map { GroupSend(group: $0.id) }
+        let made = state.makeStem(stem, inputs: inputs, sends: sends)
+        for s in made.sources { apply(.setSource(source: s)) }
+        apply(.setSourceGroup(group: made.group))
+        return made.sources.first?.id
+    }
+
+    /// Turns, raises or moves a multichannel source as one (each optional).
+    func placeStem(_ group: SourceGroup, azimuth: Double? = nil, elevation: Double? = nil, distance: Double? = nil) {
+        guard let state else { return }
+        let updates = state.placeStem(group, azimuth: azimuth, elevation: elevation, distance: distance)
+        if !updates.isEmpty { apply(.updateSources(updates: updates)) }
+    }
+
+    /// Changes a multichannel source's settings; a bed's new spread or channel order re-places its
+    /// channels, and a new channel order renames them.
+    func setStem(_ group: SourceGroup, _ stem: Stem) {
+        guard let state, let old = group.stem else { return }
+        var g = group
+        g.stem = stem
+        setSourceGroup(g)
+        guard !stem.isAmbisonic, old.spreadPercent != stem.spreadPercent || old.channelOrder != stem.channelOrder else { return }
+        // Keep where it points now (worked out with the old settings), in a copy of the show with the
+        // new ones, since the engine hasn't answered yet.
+        let front = state.stemFront(group)
+        var scratch = state
+        if let i = scratch.show.sourceGroups.firstIndex(where: { $0.id == g.id }) { scratch.show.sourceGroups[i] = g }
+        if old.channelOrder != stem.channelOrder {
+            for (i, id) in g.sources.enumerated() where i < stem.slots.count {
+                guard var s = state.source(id) else { continue }
+                s.name = "\(g.name) \(stem.slots[i].name)"
+                if stem.slots[i].lfe {
+                    s.lfeDB = s.lfeDB ?? 0
+                } else if old.slots.indices.contains(i) && old.slots[i].lfe {
+                    // It was the LFE channel: it now plays through the speaker groups like the others.
+                    s.lfeDB = nil
+                    let other = g.sources.enumerated().first { $0.offset < old.slots.count && !old.slots[$0.offset].lfe }
+                    s.sends = other.flatMap { state.source($0.element)?.sends } ?? s.sends
+                }
+                apply(.setSource(source: s))
+            }
+        }
+        let updates = scratch.placeStem(g, azimuth: front?.azimuth, elevation: front?.elevation, distance: front?.distance)
+        if !updates.isEmpty { apply(.updateSources(updates: updates)) }
     }
 
     /// Deletes sources; a stereo pair goes as a whole, its pairing with it.
     func deleteSources(_ ids: [UUID]) {
         guard let state else { return }
         let all = withStereoPartners(ids)
-        let pairs = state.show.sourceGroups.filter { g in g.stereo && g.sources.prefix(2).allSatisfy { all.contains($0) } }
+        let pairs = state.show.sourceGroups.filter { g in
+            (g.stereo && g.sources.prefix(2).allSatisfy { all.contains($0) }) || (g.stem != nil && g.sources.allSatisfy { all.contains($0) })
+        }
         for id in all { apply(.removeSource(id: id)) }
         for g in pairs { apply(.removeSourceGroup(id: g.id)) }
     }

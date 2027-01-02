@@ -123,6 +123,8 @@ feral_output_params feral_output_defaults(void);
 /// bands add back up flat), the high-pass at the lower crossover twice, then the upper crossover's
 /// low-pass twice (mid band) and high-pass twice (high band).
 #define FERAL_COMP_BANDS 3
+/// The most inputs one ring of links (feral_input_params.link) gates and compresses together.
+#define FERAL_LINK_MAX 64
 #define FERAL_CROSSOVER_SECTIONS 9
 
 /// One band of the multiband compressor.
@@ -181,8 +183,10 @@ typedef struct feral_input_params {
     int multiband;
     feral_biquad crossover[FERAL_CROSSOVER_SECTIONS];
     feral_comp_band bands[FERAL_COMP_BANDS];
-    /// Another input (from 0) whose level also drives this compressor, so a stereo pair is compressed
-    /// alike; -1 for none. Give the two inputs the same parameters and link them to each other.
+    /// The next linked input (from 0), or -1 for none. Linked inputs' gates share one key and their
+    /// compressors one detector, the loudest member's, so a stereo pair or a multichannel stem is
+    /// gated and compressed alike. Link them in a ring: a pair each to the other, a stem each channel
+    /// to the next and the last back to the first (up to FERAL_LINK_MAX), all with the same parameters.
     int link;
     /// Non-zero splits the processed input into two buses (an active acoustics mic's Early and Late
     /// buses, as a P1 feeds L-ISA): the Early bus (early_eq, then early_gain) is what the input's

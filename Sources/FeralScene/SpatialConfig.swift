@@ -297,6 +297,9 @@ public struct SourceConfig: Codable, Equatable {
     public var early: [EarlyTapConfig]? = nil
     /// A room mic's Early and Late buses (set from the show; not in engine.json).
     public var buses: MicBusesConfig? = nil
+    /// An ambisonic channel: decoded over virtual speakers, which play through its speaker groups,
+    /// instead of playing at its position (set from the show; not in engine.json).
+    public var ambisonic: AmbisonicChannel? = nil
 
     public init(input: Int, name: String? = nil, position: Position, gainDB: Double = 0, mute: Bool = false,
                 width: Double = 0, groups: [String: Double]? = nil, lfeDB: Double? = nil,

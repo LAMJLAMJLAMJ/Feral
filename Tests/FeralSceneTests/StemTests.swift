@@ -1,0 +1,169 @@
+import FeralScene
+import Foundation
+import XCTest
+
+final class StemTests: XCTestCase {
+    /// A ring of eight speakers round a listener at the origin, in one VBAP group, and the LFE sub.
+    func ringShow() throws -> (ShowState, SpeakerGroup) {
+        let listener = Listener(position: Position(0, 0, 0))
+        var speakers: [Speaker] = []
+        for k in 0..<8 {
+            let p = listener.point(Polar(azimuth: Double(k) * 45, elevation: 0, distance: 6))
+            speakers.append(Speaker(number: k + 1, output: k + 1, position: p))
+        }
+        var sub = Speaker(number: 9, output: 9, position: Position(0, -3, 0))
+        sub.name = "Sub"
+        speakers.append(sub)
+        var system = SystemLayer(speakers: speakers)
+        system.listener = listener
+        system.lfeSpeakers = [sub.id]
+        var state = ShowState(show: Show(name: "Stems"), system: system)
+        let ring = SpeakerGroup(number: 1, name: "Ring", renderer: .vbap, speakers: speakers.prefix(8).map(\.id))
+        try state.apply(.setGroup(group: ring))
+        return (state, ring)
+    }
+
+    func add(_ stem: Stem, to state: inout ShowState, ring: SpeakerGroup, first input: Int = 1) throws -> SourceGroup {
+        let made = state.makeStem(stem, inputs: Array(input..<(input + stem.channelCount)), sends: [GroupSend(group: ring.id)])
+        for s in made.sources { try state.apply(.setSource(source: s)) }
+        try state.apply(.setSourceGroup(group: made.group))
+        return made.group
+    }
+
+    func testFormatsAndChannelOrders() {
+        let bed = Stem(format: "5.1")
+        XCTAssertEqual(bed.slots.map(\.name), ["L", "R", "C", "LFE", "Ls", "Rs"])
+        XCTAssertEqual(Stem(format: "5.1", channelOrder: .film).slots.map(\.name), ["L", "C", "R", "Ls", "Rs", "LFE"])
+        XCTAssertEqual(Stem(format: "7.1.4", channelOrder: .film).slots.map(\.name),
+                       ["L", "C", "R", "Lss", "Rss", "Lrs", "Rrs", "Ltf", "Rtf", "Ltr", "Rtr", "LFE"])
+        XCTAssertEqual(Stem(format: "7.1.4").channelCount, 12)
+        XCTAssertEqual(Stem(format: "ambisonic", order: 1).slots.map(\.name), ["W", "Y", "Z", "X"])
+        XCTAssertEqual(Stem(format: "ambisonic", order: 1, normalisation: .fuma).slots.map(\.name), ["W", "X", "Y", "Z"])
+        XCTAssertEqual(Stem(format: "ambisonic", order: 3).channelCount, 16)
+        XCTAssertFalse(Stem.beds.contains { $0.id == "2.0" }, "stereo has its own source")
+        XCTAssertThrowsError(try Stem(format: "ambisonic", order: 2, normalisation: .fuma).check(members: 9, label: "x"))
+        XCTAssertThrowsError(try Stem(format: "5.1").check(members: 5, label: "x"))
+        XCTAssertThrowsError(try Stem(format: "9.9.9").check(members: 5, label: "x"))
+    }
+
+    func testDecoderKeepsAPlaneWavesEnergyFromEveryDirection() {
+        for order in 1...3 {
+            let d = Ambisonics.decoder(order: order)
+            var low = 0.0, high = 0.0
+            for i in 0..<400 {
+                // Directions spread by another golden spiral, not the virtual speakers' own.
+                let z = 1 - 2 * (Double(i) + 0.3) / 400, r = (1 - z * z).squareRoot(), a = 2.39996 * Double(i) + 0.7
+                let y = Ambisonics.harmonics(order: order, x: r * cos(a), y: r * sin(a), z: z)
+                let e = d.reduce(0.0) { acc, row in
+                    let g = zip(row, y).reduce(0.0) { $0 + $1.0 * $1.1 }
+                    return acc + g * g
+                }
+                let db = 10 * log10(e)
+                low = min(low, db); high = max(high, db)
+            }
+            XCTAssertGreaterThan(low, -0.25, "order \(order)")
+            XCTAssertLessThan(high, 0.25, "order \(order)")
+        }
+    }
+
+    func testBedPlacesItsChannelsAndTurnsAsOne() throws {
+        var (state, ring) = try ringShow()
+        let g = try add(Stem(format: "5.1"), to: &state, ring: ring)
+        let members = g.sources.map { state.source($0)! }
+        XCTAssertEqual(members.map(\.input), [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(state.polar(of: members[0].position).azimuth, 30, accuracy: 0.01, "L")
+        XCTAssertEqual(state.polar(of: members[5].position).azimuth, -110, accuracy: 0.01, "Rs")
+        XCTAssertEqual(state.stemFront(g)!.azimuth, 0, accuracy: 0.01)
+        XCTAssertEqual(state.stemFront(g)!.distance, 5, accuracy: 0.01)
+        // Turn it to face the left, at 8 m, then halve its spread.
+        try state.apply(.updateSources(updates: state.placeStem(g, azimuth: 90, distance: 8)))
+        XCTAssertEqual(state.polar(of: state.source(g.sources[0])!.position).azimuth, 120, accuracy: 0.01)
+        XCTAssertEqual(state.stemFront(g)!.azimuth, 90, accuracy: 0.01)
+        XCTAssertEqual(state.stemFront(g)!.distance, 8, accuracy: 0.01)
+        var narrow = state.sourceGroup(g.id)!
+        narrow.stem!.spreadPercent = 50
+        try state.apply(.setSourceGroup(group: narrow))
+        try state.apply(.updateSources(updates: state.placeStem(narrow)))
+        XCTAssertEqual(state.polar(of: state.source(g.sources[4])!.position).azimuth, 145, accuracy: 0.01, "Ls at 90 + 110/2")
+        XCTAssertEqual(state.stemFront(narrow)!.azimuth, 90, accuracy: 0.01)
+    }
+
+    func testBedSharesItsLevelAndLFEPlaysOnlyIntoTheSubs() throws {
+        var (state, ring) = try ringShow()
+        let g = try add(Stem(format: "5.1"), to: &state, ring: ring)
+        let lfe = g.sources[3]
+        XCTAssertTrue(state.isStemLFE(lfe))
+        XCTAssertTrue(state.isHiddenStemMember(lfe))
+        let eq = SourceEQ(on: true, highPassHz: 100)
+        try state.apply(.updateSources(updates: [SourceUpdate(id: g.sources[0], values: SourceValues(gainDB: -5, eq: eq))]))
+        for id in g.sources { XCTAssertEqual(state.source(id)!.gainDB, -5) }
+        XCTAssertEqual(state.source(g.sources[1])!.eq, eq)
+        XCTAssertNil(state.source(lfe)!.eq, "the LFE channel keeps its own EQ")
+        // Every channel's compressor and gate are linked in a ring.
+        let links = g.sources.map { state.sourceConfig(state.source($0)!).link }
+        XCTAssertEqual(links, [2, 3, 4, 5, 6, 1])
+        var base = EngineConfig()
+        base.inputs = 8; base.outputs = 9
+        let c = state.engineConfig(base: base)
+        try c.validate()
+        let taps = try SpatialRenderer(config: c).allTaps
+        let lfeTaps = taps[3]
+        XCTAssertFalse(lfeTaps.isEmpty)
+        XCTAssertTrue(lfeTaps.allSatisfy { $0.output == 8 }, "the LFE channel plays only on the sub")
+        XCTAssertTrue(taps[0].allSatisfy { $0.output < 8 }, "L plays on the ring")
+    }
+
+    func testAmbisonicFieldPlaysFromItsDirectionAndTurnsWithItsHandle() throws {
+        var (state, ring) = try ringShow()
+        let g = try add(Stem(format: "ambisonic", order: 3), to: &state, ring: ring)
+        XCTAssertEqual(g.sources.count, 16)
+        XCTAssertFalse(state.isHiddenStemMember(g.sources[0]), "W is the handle")
+        XCTAssertTrue(state.isHiddenStemMember(g.sources[1]))
+        var base = EngineConfig()
+        base.inputs = 16; base.outputs = 9
+        // A plane wave from azimuth `from`, encoded; the speaker feeds it gives.
+        func feeds(from: Double) throws -> [Double] {
+            let c = state.engineConfig(base: base)
+            try c.validate()
+            let taps = try SpatialRenderer(config: c).allTaps
+            let a = from * .pi / 180
+            let y = Ambisonics.harmonics(order: 3, x: cos(a), y: sin(a), z: 0)
+            var out = [Double](repeating: 0, count: 9)
+            for (ch, t) in taps.enumerated() where ch < 16 {
+                for tap in t { out[tap.output] += Double(tap.gain) * y[ch] }
+            }
+            return out
+        }
+        // Handle ahead: a wave from the left (90°) comes out loudest on speaker 3 (at 90°).
+        var f = try feeds(from: 90)
+        XCTAssertEqual(f.indices.max { abs(f[$0]) < abs(f[$1]) }, 2)
+        let energy = f.reduce(0) { $0 + $1 * $1 }
+        XCTAssertEqual(10 * log10(energy), 0, accuracy: 1.5, "about unity power")
+        // Turning the handle to 90° turns the field: the same wave now comes from behind (180°).
+        try state.apply(.updateSources(updates: state.placeStem(state.sourceGroup(g.id)!, azimuth: 90)))
+        f = try feeds(from: 90)
+        XCTAssertEqual(f.indices.max { abs(f[$0]) < abs(f[$1]) }, 4)
+        // Moving the handle re-renders every channel.
+        let change = try state.apply(.updateSources(updates: [SourceUpdate(id: g.sources[0], values: SourceValues(
+            position: state.point(Polar(azimuth: -90, elevation: 0, distance: 5))))]))
+        guard case .sources(let ids) = change else { return XCTFail("\(change)") }
+        XCTAssertEqual(Set(ids), Set(g.sources))
+        XCTAssertNil(state.sourceConfig(state.source(g.sources[1])!).reverb, "only W feeds a room")
+    }
+
+    func testRemovingAChannelLeavesAPlainGroup() throws {
+        var (state, ring) = try ringShow()
+        let g = try add(Stem(format: "quad"), to: &state, ring: ring)
+        try state.apply(.removeSource(id: g.sources[1]))
+        XCTAssertNil(state.sourceGroup(g.id)!.stem)
+        XCTAssertEqual(state.sourceGroup(g.id)!.sources.count, 3)
+    }
+
+    func testStemRoundTripsThroughJSON() throws {
+        let g = SourceGroup(number: 1, name: "Amb", sources: [UUID()], stem: Stem(format: "ambisonic", order: 2, normalisation: .n3d, roll: 10))
+        let back = try JSONDecoder().decode(SourceGroup.self, from: JSONEncoder().encode(g))
+        XCTAssertEqual(back, g)
+        let old = try JSONDecoder().decode(SourceGroup.self, from: Data(#"{"id":"\#(UUID().uuidString)","sources":[]}"#.utf8))
+        XCTAssertNil(old.stem)
+    }
+}

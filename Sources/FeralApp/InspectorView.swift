@@ -61,6 +61,8 @@ struct InspectorView: View {
             if let g = state.sourceGroup(id) {
                 if g.stereo, let left = state.stereoPair(g)?.left {
                     SourceInspector(model: model, meters: meters, state: state, source: left, selection: $selection)
+                } else if g.stem != nil, let first = g.sources.first.flatMap({ state.source($0) }) {
+                    SourceInspector(model: model, meters: meters, state: state, source: first, selection: $selection)
                 } else {
                     SourceGroupInspector(model: model, state: state, group: g, selection: $selection)
                 }
@@ -257,6 +259,9 @@ struct SourceInspector: View {
                     Text(source.name ?? "").foregroundStyle(.secondary)
                 }
             }
+            if let m = model.stem(of: source.id) {
+                StemSection(model: model, state: state, group: m.group, stem: m.stem, current: source.id, selection: $selection)
+            }
             Section("Name and position") {
                 TextField("Name", text: $name)
                     .onSubmit {
@@ -272,7 +277,7 @@ struct SourceInspector: View {
                 }
                 Button("Snap to nearest speaker") { model.snapToNearestSpeakers([source.id]) }
                     .help("Moves the source onto the nearest speaker of the groups it sends to (a stereo pair: each side)")
-                let groups = state.sourceGroups(of: source.id).filter { !$0.stereo }
+                let groups = state.sourceGroups(of: source.id).filter { !$0.isMultichannel }
                 if !groups.isEmpty {
                     LabeledContent("Groups") {
                         Text(groups.map(\.label).joined(separator: ", ")).foregroundStyle(.secondary)
@@ -346,6 +351,9 @@ struct SourceInspector: View {
             } footer: {
                 if state.stereoPartner(of: source.id) != nil {
                     Text("A stereo pair's level, mute, gate, EQ and compressor are always the same on both sides.")
+                } else if state.stem(of: source.id) != nil {
+                    Text(state.isStemLFE(source.id) ? "The LFE channel keeps its own EQ; its level and mute are the whole source's."
+                         : "A multichannel source's level, mute, gate, EQ and compressor are always the same on every channel.")
                 }
             }
             Section("Compressor") {
@@ -451,6 +459,9 @@ struct SpeakerInspector: View {
                     if on { list.append(speaker.id) }
                     model.apply(.setLFESpeakers(speakers: list))
                 }))
+            }
+            if let m = model.stem(of: source.id) {
+                StemSection(model: model, state: state, group: m.group, stem: m.stem, current: source.id, selection: $selection)
             }
             Section("Name and position") {
                 TextField("Name", text: $name).onSubmit { set { $0.name = name.isEmpty ? nil : name } }
@@ -661,6 +672,7 @@ struct DeleteSourceConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         content.confirmationDialog(
             source.flatMap { model.stereoPair(of: $0.id) }.map { "Delete stereo source \($0.group.name) (both sides)?" }
+                ?? source.flatMap { model.stem(of: $0.id) }.map { "Delete \($0.stem.shortTitle) source \($0.group.name) (all \($0.group.sources.count) channels)?" }
                 ?? "Delete source \(source?.label ?? "")?",
             isPresented: Binding(get: { source != nil }, set: { if !$0 { source = nil } }),
             titleVisibility: .visible

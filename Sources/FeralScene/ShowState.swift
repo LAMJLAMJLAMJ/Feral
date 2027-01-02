@@ -170,8 +170,10 @@ public struct ShowState: Equatable {
     @discardableResult
     public mutating func apply(_ command: Command) throws -> Change {
         var next = self
-        let change = try next.applyUnchecked(command)
+        var change = try next.applyUnchecked(command)
         if case .layout = change { try next.validate() }
+        // An ambisonic stem's channels all follow its handle (the first channel's position).
+        if case .sources(let ids) = change { change = .sources(next.withAmbisonicChannels(ids)) }
         self = next
         return change
     }
@@ -189,9 +191,21 @@ public struct ShowState: Equatable {
                                           compressor: u.values.compressor, trimDB: u.values.trimDB,
                                           invert: u.values.invert, delayMS: u.values.delayMS, distance: u.values.distance,
                                           reverb: u.values.reverb, gate: u.values.gate)
-                if !shared.isEmpty, let partner = stereoPartner(of: u.id), let j = sourceIndex(partner) {
-                    show.sources[j] = try applying(shared, to: show.sources[j])
-                    if !ids.contains(partner) { ids.append(partner) }
+                // So are a multichannel stem's, but its LFE channel keeps its own spread, EQ, distance
+                // and reverb (it plays only into the LFE group).
+                if !shared.isEmpty {
+                    let fromLFE = isStemLFE(u.id)
+                    for partner in linkedMembers(of: u.id) {
+                        guard let j = sourceIndex(partner) else { continue }
+                        var v = shared
+                        if fromLFE || isStemLFE(partner) {
+                            v.width = nil; v.eq = nil; v.distance = nil; v.reverb = nil
+                            if fromLFE { v.compressor = nil; v.gate = nil }
+                        }
+                        if v.isEmpty { continue }
+                        show.sources[j] = try applying(v, to: show.sources[j])
+                        if !ids.contains(partner) { ids.append(partner) }
+                    }
                 }
             }
             return .sources(ids)
@@ -213,13 +227,26 @@ public struct ShowState: Equatable {
         case .removeSource(let id):
             guard let i = sourceIndex(id) else { throw ConfigError("no source has id \(id)") }
             show.sources.remove(at: i)
-            for g in show.sourceGroups.indices { show.sourceGroups[g].sources.removeAll { $0 == id } }
+            for g in show.sourceGroups.indices where show.sourceGroups[g].sources.contains(id) {
+                show.sourceGroups[g].sources.removeAll { $0 == id }
+                // A stem with a channel gone is no longer that format: it stays as a plain group.
+                show.sourceGroups[g].stem = nil
+            }
             forgetInMotion(source: id)
             return .layout(crossfade: true)
 
         case .setSourceGroup(let group):
             guard group.gainDB.isFinite, group.gainDB <= 24 else { throw ConfigError("group \(group.label): gainDB must be 24 or below") }
             for m in group.sources where sourceIndex(m) == nil { throw ConfigError("group \(group.label) lists source \(m), which does not exist") }
+            if let stem = group.stem {
+                try stem.check(members: group.sources.count, label: "group \(group.label)")
+                if group.stereo { throw ConfigError("group \(group.label) can't be both stereo and multichannel") }
+                for other in show.sourceGroups where other.id != group.id && other.isMultichannel {
+                    if let m = group.sources.first(where: { other.sources.contains($0) }) {
+                        throw ConfigError("group \(group.label): source \(source(m)?.label ?? "\(m)") is already a channel of \(other.label)")
+                    }
+                }
+            }
             var touched = Set(group.sources)
             if let i = show.sourceGroups.firstIndex(where: { $0.id == group.id }) {
                 touched.formUnion(show.sourceGroups[i].sources)
@@ -724,6 +751,15 @@ public struct ShowState: Equatable {
     /// A source as the renderer takes it, with its sends by group name.
     public func sourceConfig(_ s: Source) -> SourceConfig {
         if s.roomMic { return roomMicConfig(s) }
+        if let m = stem(of: s.id) {
+            if m.stem.isAmbisonic { return ambisonicConfig(s, m.group, m.stem, m.index) }
+            if isStemLFE(s.id) { return bedLFEConfig(s) }
+        }
+        return plainSourceConfig(s)
+    }
+
+    /// A source as the renderer takes it, as an ordinary (mono) source.
+    private func plainSourceConfig(_ s: Source) -> SourceConfig {
         var sends: [String: Double] = [:]
         for send in s.sends { if let g = group(send.group), isPlayable(g) { sends[g.name] = send.gainDB } }
         // The LFE send, with the LFE group's level: straight to every sub (equal), or through a
@@ -738,7 +774,7 @@ public struct ShowState: Equatable {
         var c = SourceConfig(input: s.input, name: s.name, position: s.position, gainDB: gain, mute: mute,
                             width: s.width, groups: sends, lfeDB: system.lfeMode == .equal ? lfeSend : nil,
                             eq: s.eq, compressor: s.compressor, trimDB: s.trimDB, invert: s.invert, delayMS: s.delayMS,
-                            link: stereoPartner(of: s.id).flatMap { source($0)?.input })
+                            link: linkNext(of: s.id).flatMap { source($0)?.input })
         c.gate = s.gate
         if let air = s.distance?.airDB(at: d), air < 0 { c.airDB = air }
         // The reverb follows the distance modelling, less steeply than the direct sound, so a source
@@ -757,6 +793,41 @@ public struct ShowState: Equatable {
         return c
     }
 
+    /// A bed's LFE channel as the renderer takes it: only into the LFE group (at its own LFE send,
+    /// 0 dB when none), with no speaker sends, no distance modelling and no reverb.
+    private func bedLFEConfig(_ s: Source) -> SourceConfig {
+        let groups = sourceGroups(of: s.id)
+        var sends: [String: Double] = [:]
+        let lfeSend = system.lfeSpeakers.contains { speaker($0) != nil } ? (s.lfeDB ?? 0) + system.lfeGainDB : nil
+        if system.lfeMode != .equal, let l = lfeSend { sends[Self.lfeGroupName] = l }
+        var c = SourceConfig(input: s.input, name: s.name, position: s.position, gainDB: groups.reduce(s.gainDB) { $0 + $1.gainDB },
+                             mute: s.mute || groups.contains { $0.mute }, width: 0, groups: sends,
+                             lfeDB: system.lfeMode == .equal ? lfeSend : nil, eq: s.eq, compressor: s.compressor,
+                             trimDB: s.trimDB, invert: s.invert, delayMS: s.delayMS,
+                             link: linkNext(of: s.id).flatMap { source($0)?.input })
+        c.gate = s.gate
+        return c
+    }
+
+    /// An ambisonic channel as the renderer takes it: decoded over the virtual speakers round the
+    /// listener (turned by the handle's direction and the stem's roll), each played through the
+    /// channel's speaker groups. No distance modelling or early reflections (a sound field has no one
+    /// position); only W sends to its room's tail and to the LFE.
+    private func ambisonicConfig(_ s: Source, _ group: SourceGroup, _ stem: Stem, _ index: Int) -> SourceConfig {
+        let handle = group.sources.first.flatMap { source($0) } ?? s
+        let front = polar(of: handle.position)
+        var plain = s
+        plain.distance = nil
+        plain.width = 0
+        if index > 0 { plain.reverb = nil; plain.lfeDB = nil }
+        var c = plainSourceConfig(plain)
+        c.ambisonic = Ambisonics.channel(member: index, order: stem.order, normalisation: stem.normalisation,
+                                         yaw: front.azimuth, pitch: front.elevation, roll: stem.roll,
+                                         distance: front.distance, listener: system.listener)
+        if var r = c.reverb { r.earlyDB = nil; c.reverb = r }
+        return c
+    }
+
     /// A room mic as the renderer takes it: no speaker sends, no LFE, no distance modelling and no
     /// early reflections; only its send into its room's tail (with its source groups' gains), which the
     /// renderer caps at roomMicMaxSendDB. Its EQ, trim, delay and compressor still apply.
@@ -765,7 +836,7 @@ public struct ShowState: Equatable {
         let base = groups.reduce(s.gainDB) { $0 + $1.gainDB }
         var c = SourceConfig(input: s.input, name: s.name, position: s.position, gainDB: base, mute: s.mute || groups.contains { $0.mute },
                              width: 0, groups: [:], lfeDB: nil, eq: s.eq, compressor: s.compressor, trimDB: s.trimDB,
-                             invert: s.invert, delayMS: s.delayMS, link: stereoPartner(of: s.id).flatMap { source($0)?.input })
+                             invert: s.invert, delayMS: s.delayMS, link: linkNext(of: s.id).flatMap { source($0)?.input })
         c.roomMic = true
         c.gate = s.gate
         if s.buses != nil || show.calibration != nil {

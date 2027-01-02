@@ -69,6 +69,9 @@ struct ReverbSection: View {
                 Text("Shows \(source.label)'s reverb. The levels move every selected source by the same amount; the room and the reflections switch set them all.")
             } else if state.stereoPartner(of: source.id) != nil {
                 Text("A stereo pair's two sides share their reverb settings.")
+            } else if let m = state.stem(of: source.id) {
+                Text(m.stem.isAmbisonic ? "Every channel shares these settings; only W feeds the room, with no early reflections."
+                     : "Every channel but the LFE shares these reverb settings.")
             }
         }
     }

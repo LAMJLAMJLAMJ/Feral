@@ -520,6 +520,17 @@ public final class SpatialRenderer {
             }
             let scale = sourceGain * pow(10, sendDB / 20) * g.gain
             let n = g.points.count
+            if let a = source.ambisonic {
+                // An ambisonic channel: its column of the group's decoder (straight, with no delays,
+                // even in a Delay group: one input can't take several delays to one speaker, and a
+                // decoded field has no one origin to time from).
+                let m = ambisonicDecoder(g, a)
+                for k in 0..<n where a.acn < m[k].count && abs(m[k][a.acn] * a.gain) > 1e-6 {
+                    result.append(Tap(output: g.outputs[k], group: g.config.name, delayed: false,
+                                      gain: Float(m[k][a.acn] * a.gain * scale), delay: 0))
+                }
+                continue
+            }
             let centreRender = render(g, at: p, width: source.width)
             var gains = centreRender.0
             let delays = centreRender.1
@@ -548,6 +559,22 @@ public final class SpatialRenderer {
             for o in lfeOutputs { result.append(Tap(output: o, group: "LFE", delayed: false, gain: g, delay: 0)) }
         }
         return result
+    }
+
+    /// The last ambisonic decoders made, by group name, for one field (its order and virtual
+    /// speakers): every channel of a stem shares them.
+    private var decoderCache: (key: AmbisonicChannel, decoders: [String: [[Double]]])?
+
+    /// A group's decoder for an ambisonic field: [speaker][ACN channel].
+    private func ambisonicDecoder(_ g: Group, _ a: AmbisonicChannel) -> [[Double]] {
+        var key = a
+        key.acn = 0; key.gain = 1
+        if let c = decoderCache, c.key == key, let m = c.decoders[g.config.name] { return m }
+        let panning = a.points.map { p in render(g, at: p.c, width: 0).0.map(Double.init) }
+        let m = Ambisonics.groupDecoder(order: a.order, panning: panning, speakers: g.points.count)
+        if decoderCache?.key != key { decoderCache = (key, [:]) }
+        decoderCache?.decoders[g.config.name] = m
+        return m
     }
 
     /// One group's gains (with the speakers' weights) and delays for a source at `p`.

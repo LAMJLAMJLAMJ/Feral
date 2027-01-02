@@ -68,6 +68,26 @@ final class RenderCoreTests: XCTestCase {
         XCTAssertEqual(r[1], 10.48, accuracy: 0.05)
     }
 
+    func testThreeInputRingCompressesAlike() throws {
+        // A multichannel stem links each channel to the next and the last back to the first.
+        let core = RenderCore(sampleRate: 48_000)
+        let state = RenderState(inputs: 3, outputs: 3)
+        for k in 0..<3 { state.addGain(input: k, output: k, gain: 1) }
+        let comp = Compressor(on: true, thresholdDB: -20, ratio: 4, attackMS: 0.01, releaseMS: 1000, makeupDB: 0)
+        for k in 0..<3 { state.setInput(k, InputParams(eq: nil, compressor: comp, link: (k + 1) % 3, sampleRate: 48_000)) }
+        try core.publish(state)
+        let out = TestBuffers(channels: 3, frames: frames)
+        for _ in 0..<20 {
+            // The last channel is the loud one: it drives the other two.
+            render(core.pointer, TestBuffers(channels: 3, frames: frames) { c, _ in c == 2 ? 0.5 : 0.01 }, out)
+        }
+        XCTAssertEqual(out[2][frames - 1], 0.1 * pow(5, 0.25), accuracy: 1e-3)
+        XCTAssertEqual(out[0][frames - 1], 0.01 * pow(5, -0.75), accuracy: 1e-4)
+        XCTAssertEqual(out[1][frames - 1], 0.01 * pow(5, -0.75), accuracy: 1e-4)
+        let r = core.readReduction(inputs: 3)
+        for k in 0..<3 { XCTAssertEqual(r[k], 10.48, accuracy: 0.05) }
+    }
+
     func testGateClosesHoldsAndOpensWithItsLinkedPartner() throws {
         let core = RenderCore(sampleRate: 48_000)
         let state = RenderState(inputs: 2, outputs: 2)

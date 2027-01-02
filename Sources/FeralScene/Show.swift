@@ -26,14 +26,17 @@ public struct SourceGroup: Codable, Equatable, Identifiable {
     public var colour: String?
     /// A stereo source: two members, left then right, spread by an azimuth spacing.
     public var stereo: Bool
+    /// A multichannel source (a 5.1 or 7.1.4 bed, an ambisonic stem): its members are its channels,
+    /// in order (see Stems.swift). None for a stereo pair or a plain group.
+    public var stem: Stem?
 
     public init(id: UUID = UUID(), number: Int, name: String, sources: [UUID] = [], gainDB: Double = 0,
-                mute: Bool = false, linked: Bool = true, colour: String? = nil, stereo: Bool = false) {
+                mute: Bool = false, linked: Bool = true, colour: String? = nil, stereo: Bool = false, stem: Stem? = nil) {
         self.id = id; self.number = number; self.name = name; self.sources = sources; self.gainDB = gainDB
-        self.mute = mute; self.linked = linked; self.colour = colour; self.stereo = stereo
+        self.mute = mute; self.linked = linked; self.colour = colour; self.stereo = stereo; self.stem = stem
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, sources, gainDB, mute, linked, colour, stereo }
+    enum CodingKeys: String, CodingKey { case id, number, name, sources, gainDB, mute, linked, colour, stereo, stem }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -46,6 +49,7 @@ public struct SourceGroup: Codable, Equatable, Identifiable {
         linked = try c.decodeIfPresent(Bool.self, forKey: .linked) ?? true
         colour = try c.decodeIfPresent(String.self, forKey: .colour)
         stereo = try c.decodeIfPresent(Bool.self, forKey: .stereo) ?? false
+        stem = try c.decodeIfPresent(Stem.self, forKey: .stem)
     }
 
     /// "2 Band".
