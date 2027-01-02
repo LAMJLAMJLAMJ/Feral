@@ -60,6 +60,11 @@ public enum Command: Codable, Equatable {
     case setMix(mix: Mix)
     /// Sets the active acoustics calibration (the mics' shared EQs and gain, the lock); none clears it.
     case setCalibration(calibration: Calibration?)
+    /// Empties the show back to a clean start, keeping only its name: sources, source groups,
+    /// snapshots, cues, rooms, motion, control settings, faders and calibration all go. With
+    /// `keepSpeakers` the speakers, the LFE group, the listener, audience areas, speaker sets and
+    /// output groups stay; without it they go too. engine.json (device, patch) is not touched.
+    case resetShow(keepSpeakers: Bool)
 
     /// The sources whose values the command sets directly, so a fade running on them stops.
     public var touchedSources: [UUID] {
@@ -450,6 +455,11 @@ public struct ShowState: Equatable {
             let old = show.mix ?? Mix()
             show.mix = mix == Mix() ? nil : mix
             return old == mix ? .none : .rooms
+
+        case .resetShow(let keepSpeakers):
+            show = Show(name: show.name, groups: keepSpeakers ? show.groups : [])
+            if !keepSpeakers { system = SystemLayer() }
+            return .layout(crossfade: true)
 
         case .updateRooms(let updates):
             var changed = false

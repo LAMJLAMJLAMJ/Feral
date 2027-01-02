@@ -33,6 +33,8 @@ final class EngineModel: ObservableObject {
     @Published private(set) var selectedDevice: String?
     /// A device chosen in a menu, waiting for the person to confirm the switch.
     @Published var pendingDevice: AudioDeviceSummary?
+    /// File > Reset Everything… was chosen: the main window asks to confirm.
+    @Published var confirmingReset = false
     private var deviceTimer: Timer?
     /// The patch between the sound card's channels and the engine's inputs and outputs.
     @Published private(set) var patch: PatchInfo?

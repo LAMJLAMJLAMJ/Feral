@@ -69,6 +69,12 @@ final class MotionRunner {
         }
     }
 
+    /// Stops every clip (the show was reset).
+    func stopAll() {
+        apply(player.stopAll())
+        sendStatus(force: true)
+    }
+
     /// Runs an action from the app, OSC, MIDI, a cue or a timecode trigger.
     func perform(_ a: MotionAction, origin: String) throws {
         let n = now
