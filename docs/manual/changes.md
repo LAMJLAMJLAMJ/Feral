@@ -5,6 +5,7 @@ Newest first. Each line names the feature and the manual page that covers it.
 ## 2027-01
 
 - **Reset Everything** (PR #26): File > Reset Everything… empties the show (optionally keeping the speakers) and clears the patch. [The main window](04-main-window.md#reset-everything)
+- **Signal flow diagrams**: the whole path, the reverb and active acoustics. [Signal flow](18-signal-flow.md)
 - **Active acoustics, stage 3** (PR #25): mic buses, Cluster and speaker trims in rooms, the Calibration and Design tabs, `feral-cli calibrate` and `design`. [Active acoustics](14-active-acoustics.md), [Reverb rooms](09-reverb.md)
 - **Active acoustics, stage 2** (PR #22): the Active Acoustics window with the loop monitor and the Early Matrix, the room inspector's Late section, Master and Reverb faders, and the new app icon. [Active acoustics](14-active-acoustics.md), [Reverb rooms](09-reverb.md), [The main window](04-main-window.md#mixer)
 - **Motion additions** (PR #23): triangle, square, wave and swarm shapes, easing, fade out, scatter, track mute and solo, row pause, copy, paste and drag clips, double-click a path, grid map. Also the sidebar lists' new header layout. [Motion](12-motion.md), [The main window](04-main-window.md#sidebar)
