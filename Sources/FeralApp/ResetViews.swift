@@ -12,7 +12,8 @@ struct ResetEverythingButton: View {
     }
 }
 
-/// Asks before resetting: everything, or everything but the speakers and output groups.
+/// Asks before resetting: everything, or everything but the speakers and output groups. Both clear
+/// the patch and keep the sound card (L's choice).
 struct ResetConfirmation: ViewModifier {
     @ObservedObject var model: EngineModel
     @Binding var selection: Selection?
@@ -26,7 +27,7 @@ struct ResetConfirmation: ViewModifier {
         } message: {
             Text("Every source, source group, snapshot, cue, room, motion clip, control mapping and the calibration go, "
                  + "and the Master and Reverb faders go back to 0 dB. Fades and clips stop. The show keeps its name. "
-                 + "The sound card and the patch (engine.json) stay as they are. "
+                 + "The patch is cleared too (every input, output and Binaural L/R unpatched); the sound card stays. "
                  + "This can't be undone.")
         }
     }
@@ -35,6 +36,8 @@ struct ResetConfirmation: ViewModifier {
         selection = nil
         multiple = []
         model.apply(.resetShow(keepSpeakers: keepSpeakers))
+        // An empty patch leaves every input and output unpatched (engine.json's inputPatch and outputPatch).
+        model.setPatch(inputs: [], outputs: [], monitor: [0, 0])
     }
 }
 #endif
