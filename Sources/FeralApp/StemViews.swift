@@ -129,7 +129,7 @@ struct StemSection: View {
                 + "Its dot on the plan is W, the field's handle: drag it round the listener (or move it from a cue, Motion or OSC) to turn the field. "
                 + "Level, trim, delay, gate, EQ and compressor are every channel's; only W feeds the reverb."
         }
-        return "Level, trim, delay, gate, EQ and compressor are every channel's (the LFE channel keeps its own EQ and plays only into the LFE group). "
+        return "Level, trim, delay, gate, EQ, compressor and sends are every channel's (the LFE channel keeps its own EQ and plays only into the LFE group). "
             + "The name, Feral input and position below are this channel's."
     }
 }

@@ -198,13 +198,16 @@ public struct ShowState: Equatable {
                                           reverb: u.values.reverb, gate: u.values.gate)
                 // So are a multichannel stem's, but its LFE channel keeps its own spread, EQ, distance
                 // and reverb (it plays only into the LFE group).
-                if !shared.isEmpty {
+                // A stem's channels also share their sends (the LFE channel has none).
+                let inStem = stem(of: u.id) != nil
+                if !shared.isEmpty || (inStem && u.values.sends != nil) {
                     let fromLFE = isStemLFE(u.id)
                     for partner in linkedMembers(of: u.id) {
                         guard let j = sourceIndex(partner) else { continue }
                         var v = shared
+                        if inStem { v.sends = u.values.sends }
                         if fromLFE || isStemLFE(partner) {
-                            v.width = nil; v.eq = nil; v.distance = nil; v.reverb = nil
+                            v.width = nil; v.eq = nil; v.distance = nil; v.reverb = nil; v.sends = nil
                             if fromLFE { v.compressor = nil; v.gate = nil }
                         }
                         if v.isEmpty { continue }

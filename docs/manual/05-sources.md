@@ -50,7 +50,7 @@ A stereo source is two sources shown as one in the list and the mixer. Its inspe
 
 A multichannel source brings in a bed or an ambisonic recording as one source. Each channel is still a source of its own, on its own Feral input, but the list and the mixer show one row and one strip (with a thin meter per channel), and deleting it deletes every channel. Pick the format from **Multichannel** in the Sources list; the channels go on that many free Feral inputs in a row. Set which card inputs feed them in **Audio > Patch** as usual.
 
-Level, mute, trim, polarity, delay, gate, EQ, compressor, spread, distance and reverb are always the same on every channel, and the gates and compressors all duck together from the loudest channel.
+Level, mute, trim, polarity, delay, gate, EQ, compressor, spread, distance, reverb and sends are always the same on every channel (the LFE channel has no sends of its own, only its LFE send), and the gates and compressors all duck together from the loudest channel.
 
 ### Beds
 

@@ -159,6 +159,18 @@ final class StemTests: XCTestCase {
         XCTAssertEqual(state.sourceGroup(g.id)!.sources.count, 3)
     }
 
+    func testStemChannelsShareTheirSends() throws {
+        var (state, ring) = try ringShow()
+        let g = try add(Stem(format: "5.1"), to: &state, ring: ring)
+        let other = SpeakerGroup(number: 2, name: "Other", renderer: .dbap, speakers: [state.system.speakers[0].id])
+        try state.apply(.setGroup(group: other))
+        let sends = [GroupSend(group: ring.id, gainDB: -3), GroupSend(group: other.id)]
+        try state.apply(.updateSources(updates: [SourceUpdate(id: g.sources[0], values: SourceValues(sends: sends))]))
+        for (i, id) in g.sources.enumerated() {
+            XCTAssertEqual(state.source(id)!.sends, i == 3 ? [] : sends, "channel \(i)")
+        }
+    }
+
     func testResetClearsMultichannelSources() throws {
         var (state, ring) = try ringShow()
         _ = try add(Stem(format: "7.1.4"), to: &state, ring: ring)
