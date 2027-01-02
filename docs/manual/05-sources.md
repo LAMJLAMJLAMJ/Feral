@@ -13,15 +13,20 @@ The list shows each source's input level and who owns its position.
 
 ## The source inspector
 
+<img src="images/03-source-inspector.png" alt="The top of a source's inspector: input meter, Feral input, Headphones, Name and position, Level, Distance" width="320" align="right">
+
 From the top:
 
-- **Name and position**: name, Feral input, x, y, z, and the same as **azimuth, elevation and distance** from the listener. **Snap to nearest speaker** moves the source onto the nearest speaker of the groups it sends to. **Position from** shows the owner, with **Hand back to cues**.
+- The input meter (which Feral input and card input it is on), **Feral input**, and **Headphones** with **S** and **PFL** ([Headphones](10-headphones.md)).
+- **Name and position**: name, x, y, z, and the same as **azimuth, elevation and distance** from the listener. **Snap to nearest speaker** moves the source onto the nearest speaker of the groups it sends to. **Position from** shows the owner, with **Hand back to cues**.
 - **Level**: gain, mute and **Spread** (widens the source in every algorithm; see [Input processing](06-processing.md#spread)).
 - **Distance** and **Reverb** ([Input processing](06-processing.md#distance-modelling), [Reverb rooms](09-reverb.md)).
 - **Stereo** (for a pair only; below).
 - **Input**: **Room mic (active acoustics)** ([Active acoustics](14-active-acoustics.md)), trim, **Invert polarity** and delay.
 - **Gate**, **EQ** and **Compressor** ([Input processing](06-processing.md)).
 - **Sends**: a level to each output group, and the **LFE send**.
+
+<br clear="right">
 
 ## Placing sources
 
