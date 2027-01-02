@@ -18,10 +18,11 @@ public struct RoomValues: Codable, Equatable {
     public var diffusion: Double
     public var modulation: Double
     public var late: LateSettings
+    public var cluster: ClusterSettings?
 
     enum CodingKeys: String, CodingKey {
         case id, mute, width, depth, height, decayS, lowDecay, highDecay, predelayMS, levelDB, earlyDB, absorption, diffusion,
-             modulation, late
+             modulation, late, cluster
     }
 
     public init(from decoder: Decoder) throws {
@@ -41,6 +42,7 @@ public struct RoomValues: Codable, Equatable {
         diffusion = try c.decode(Double.self, forKey: .diffusion)
         modulation = try c.decode(Double.self, forKey: .modulation)
         late = try c.decodeIfPresent(LateSettings.self, forKey: .late) ?? LateSettings()
+        cluster = try c.decodeIfPresent(ClusterSettings.self, forKey: .cluster)
     }
 
     public init(_ r: Room) {
@@ -48,6 +50,7 @@ public struct RoomValues: Codable, Equatable {
         decayS = r.decayS; lowDecay = r.lowDecay; highDecay = r.highDecay; predelayMS = r.predelayMS
         levelDB = r.levelDB; earlyDB = r.earlyDB; absorption = r.absorption; diffusion = r.diffusion; modulation = r.modulation
         late = r.late
+        cluster = r.cluster
     }
 
     /// `room` with these values (its name, colour, place and speakers kept).
@@ -57,6 +60,7 @@ public struct RoomValues: Codable, Equatable {
         r.decayS = decayS; r.lowDecay = lowDecay; r.highDecay = highDecay; r.predelayMS = predelayMS
         r.levelDB = levelDB; r.earlyDB = earlyDB; r.absorption = absorption; r.diffusion = diffusion; r.modulation = modulation
         r.late = late
+        r.cluster = cluster
         return r
     }
 
@@ -76,6 +80,13 @@ public struct RoomValues: Codable, Equatable {
         v.absorption = lerp(absorption, b.absorption); v.diffusion = lerp(diffusion, b.diffusion)
         v.modulation = lerp(modulation, b.modulation)
         v.late = late.fading(to: b.late, at: t)
+        // A cluster turning on starts at -60 dB, one turning off goes out at the end.
+        switch (cluster, b.cluster) {
+        case let (x?, y?): v.cluster = x.fading(to: y, at: t)
+        case (nil, let y?): v.cluster = ClusterSettings(gainDB: -60, volumeM3: y.volumeM3, diffusion: y.diffusion).fading(to: y, at: t)
+        case (let x?, nil): v.cluster = x
+        case (nil, nil): v.cluster = nil
+        }
         return v
     }
 }

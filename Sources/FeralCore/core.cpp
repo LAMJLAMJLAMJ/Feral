@@ -2,6 +2,7 @@
 #include "render_state.hpp"
 #include "binaural.hpp"
 #include "reverb.hpp"
+#include "measure.hpp"
 #include "venue.hpp"
 
 #include <algorithm>
@@ -312,8 +313,15 @@ struct InputRuntime {
     bool gateOpen = true;
     float gateHold = 0;
     float gateGain = 1;
+    // A mic's two buses: each EQ's sections now and their state, and each gain now.
+    feral_biquad earlyEQ[FERAL_BUS_EQ_BANDS], lateEQ[FERAL_BUS_EQ_BANDS];
+    float ez1[FERAL_BUS_EQ_BANDS] = {}, ez2[FERAL_BUS_EQ_BANDS] = {};
+    float lz1[FERAL_BUS_EQ_BANDS] = {}, lz2[FERAL_BUS_EQ_BANDS] = {};
+    float earlyGain = 1, lateGain = 1;
 
     InputRuntime() {
+        for (auto &b : earlyEQ) b = {1, 0, 0, 0, 0};
+        for (auto &b : lateEQ) b = {1, 0, 0, 0, 0};
         for (auto &b : key) b = {1, 0, 0, 0, 0};
         for (auto &b : crossover) b = {1, 0, 0, 0, 0};
         std::fill(xz1, xz1 + FERAL_CROSSOVER_SECTIONS, 0.0f);
@@ -419,6 +427,16 @@ struct feral_core {
     // Processed inputs, one block each. Untouched pages cost nothing, so unprocessed inputs are free.
     float *inputScratch = nullptr;
     const float *inputSources[FERAL_MAX_CHANNELS] = {};
+    // What each input's room sends carry: a mic's Late bus (in lateScratch), or inputSources.
+    float *lateScratch = nullptr;
+    const float *lateSources[FERAL_MAX_CHANNELS] = {};
+    // The measurement: the control side stores one into measureLatest; the audio thread stores the
+    // one it holds into measureHeld at the start of each buffer (see feral_core_stop_measure).
+    std::atomic<feral_measure *> measureLatest{nullptr};
+    std::atomic<feral_measure *> measureHeld{nullptr};
+    float measureEarly = 1, measureLate = 1; // this buffer's bus scales (audio thread)
+    std::atomic<bool> inBlock{false};         // set while renderBlock runs
+    std::atomic<uint64_t> blocksDone{0};      // renderBlock calls finished
     const float *rawInputs[FERAL_MAX_CHANNELS] = {};
     // A linked pair's bands while its multiband compressor runs: [side][band], one block each.
     std::vector<float> bandScratch = std::vector<float>(static_cast<size_t>(2 * FERAL_COMP_BANDS) * FERAL_MAX_FRAMES);
@@ -601,6 +619,11 @@ feral_input_params feral_input_defaults(void) {
     for (auto &b : p.crossover) b = kFlat;
     for (auto &b : p.bands) b = {0, 1, 0, 0, 1};
     p.link = -1;
+    p.buses = 0;
+    p.early_gain = 1;
+    p.late_gain = 1;
+    for (auto &b : p.early_eq) b = kFlat;
+    for (auto &b : p.late_eq) b = kFlat;
     return p;
 }
 
@@ -615,6 +638,7 @@ feral_core *feral_core_create(double sample_rate) {
     // Input delay lines (taps read them), output alignment lines, and the lines for inputs' own delay.
     core->lineMemory = static_cast<float *>(std::calloc(static_cast<size_t>(3 * FERAL_MAX_CHANNELS) * length, sizeof(float)));
     core->inputScratch = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_MAX_FRAMES, sizeof(float)));
+    core->lateScratch = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_CHANNELS) * FERAL_MAX_FRAMES, sizeof(float)));
     for (auto &room : core->rooms) room = new feral::RoomRuntime(core->sampleRate);
     for (auto &room : core->soloRooms) room = new feral::RoomRuntime(core->sampleRate);
     core->soloRoomInput = static_cast<float *>(std::calloc(static_cast<size_t>(FERAL_MAX_ROOMS) * FERAL_MAX_FRAMES, sizeof(float)));
@@ -695,6 +719,7 @@ void feral_core_destroy(feral_core *core) {
     std::free(core->venueMicSignals);
     std::free(core->lineMemory);
     std::free(core->inputScratch);
+    std::free(core->lateScratch);
     for (auto *room : core->rooms) delete room;
     for (auto *room : core->soloRooms) delete room;
     std::free(core->soloRoomInput);
@@ -759,6 +784,10 @@ feral_room_params feral_room_defaults(double sample_rate) {
     p.hpf = 0;
     p.lpf = 0;
     p.seed = 0;
+    p.late = 1;
+    p.cluster = 0;
+    p.cluster_span = static_cast<float>(0.08 * (sample_rate > 0 ? sample_rate : 48000));
+    p.cluster_diffusion = 0;
     return p;
 }
 
@@ -937,6 +966,27 @@ void feral_core_audio_detached(feral_core *core) {
     }
 }
 
+int feral_core_start_measure(feral_core *core, feral_measure *measure) {
+    if (!measure) return -1;
+    measure->position.store(0);
+    measure->done.store(0);
+    core->measureLatest.store(measure);
+    return 0;
+}
+
+int feral_core_stop_measure(feral_core *core, feral_measure *measure) {
+    feral_measure *expected = measure;
+    core->measureLatest.compare_exchange_strong(expected, nullptr);
+    // A buffer that had already picked it up may still be using it: wait until none is running, or
+    // one has finished since (every later buffer sees none). With no audio running, none is.
+    const uint64_t seen = core->blocksDone.load();
+    for (int i = 0; i < 1000; ++i) {
+        if (!core->inBlock.load() || core->blocksDone.load() != seen) return 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return -1;
+}
+
 void feral_core_set_test_signal(feral_core *core, int kind, float level_db, float sine_hz) {
     core->testGain.store(std::pow(10.0f, level_db / 20.0f), std::memory_order_relaxed);
     core->testHz.store(sine_hz > 0 ? sine_hz : 1000, std::memory_order_relaxed);
@@ -983,7 +1033,11 @@ int feral_monitor_add_speaker(feral_monitor *monitor, int output, float gain, in
 
 void feral_monitor_destroy(feral_monitor *monitor) { delete monitor; }
 
-feral_venue *feral_venue_create(void) { return new feral_venue; }
+feral_venue *feral_venue_create(void) {
+    auto *v = new feral_venue;
+    v->room = feral_room_defaults(48000);
+    return v;
+}
 
 int feral_venue_add_mic(feral_venue *venue, int input) {
     if (!venue || input < 0 || input >= FERAL_MAX_CHANNELS || venue->isMic[input]) return -1;
@@ -1238,9 +1292,10 @@ void mergeState(feral_core *core, const RenderState *next) {
 /// long chain of dependent multiplies). Bands in series commute, so the order does not change the result.
 void runEQ(feral_biquad *cur, float *z1s, float *z2s, const feral_biquad *target, int bands, float *y, int frames) {
     const float inv = 1.0f / static_cast<float>(frames);
-    feral_biquad steady[FERAL_EQ_BANDS];
-    float s1[FERAL_EQ_BANDS], s2[FERAL_EQ_BANDS];
-    int steadyBand[FERAL_EQ_BANDS];
+    static_assert(FERAL_BUS_EQ_BANDS >= FERAL_EQ_BANDS && FERAL_BUS_EQ_BANDS >= FERAL_INPUT_EQ_BANDS);
+    feral_biquad steady[FERAL_BUS_EQ_BANDS];
+    float s1[FERAL_BUS_EQ_BANDS], s2[FERAL_BUS_EQ_BANDS];
+    int steadyBand[FERAL_BUS_EQ_BANDS];
     int steadyCount = 0;
     for (int b = 0; b < bands; ++b) {
         feral_biquad c = cur[b];
@@ -1448,9 +1503,12 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         const bool delayed = p.delay != 0 || r.delay.current != 0 || r.delay.target != 0 || r.delay.length != 0;
         hasEQ[in] = eq;
         busy[in] = raw[in] && (eq || delayed || p.trim != 1 || r.trim != 1 || p.comp_threshold > 0 || p.multiband ||
-                               r.split || p.comp_makeup != 1 || r.makeup != 1 || p.gate_open > 0 || r.gateGain != 1);
+                               r.split || p.comp_makeup != 1 || r.makeup != 1 || p.gate_open > 0 || r.gateGain != 1 ||
+                               p.buses != 0);
+        core->lateSources[in] = nullptr;
         if (!busy[in]) {
             core->inputSources[in] = raw[in];
+            core->lateSources[in] = raw[in];
             r = InputRuntime{};
             continue;
         }
@@ -1640,6 +1698,27 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
             note(core->inputReduction[i], deepestAll[k]);
         }
     }
+
+    // A mic's buses, after everything else: the Late bus from a copy, then the Early bus in place.
+    // The rest carry the same signal to their room sends.
+    for (int in = 0; in < lines; ++in) {
+        if (!busy[in]) continue;
+        const feral_input_params &p = next && in < next->inputs ? next->inputParams[in] : kNone;
+        InputRuntime &r = core->inputRuntime[in];
+        float *y = core->inputScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES;
+        if (p.buses == 0) {
+            core->lateSources[in] = y;
+            if (r.earlyGain != 1 || r.lateGain != 1) r.earlyGain = r.lateGain = 1;
+            continue;
+        }
+        float *late = core->lateScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES;
+        std::copy(y, y + frames, late);
+        runEQ(r.lateEQ, r.lz1, r.lz2, p.late_eq, FERAL_BUS_EQ_BANDS, late, frames);
+        rampGain(late, r.lateGain, p.late_gain * core->measureLate, frames);
+        runEQ(r.earlyEQ, r.ez1, r.ez2, p.early_eq, FERAL_BUS_EQ_BANDS, y, frames);
+        rampGain(y, r.earlyGain, p.early_gain * core->measureEarly, frames);
+        core->lateSources[in] = late;
+    }
 }
 
 inline void cpuRelax() {
@@ -1813,7 +1892,7 @@ void reverbChunk(feral_core *core, const RenderJob &job, int chunk) {
                 if (soloing && core->soloNow[in]) line.accumulate(job.block, frames, d0, d1, g0, target, xs);
                 continue;
             }
-            if (const float *src = core->inputSources[in]) {
+            if (const float *src = core->lateSources[in]) {
                 float *dst = toLine >= 0 ? lineIn[toLine] : x;
                 if (g0 == target) accumulate(dst, src, target, frames);
                 else accumulateRamp(dst, src, g0, target, frames);
@@ -2165,6 +2244,7 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
         core->stateSwaps.fetch_add(1, std::memory_order_relaxed);
     }
 
+    core->inBlock.store(true);
     const float *test = generateTestSignal(core, frames);
     venueBeforeInputs(core, inputs, num_inputs, test, frames);
     auto input = [&](int in) -> const float * {
@@ -2178,6 +2258,36 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
     const uint32_t block = core->writeIndex;
     const int lines = std::min(FERAL_MAX_CHANNELS, std::max(num_inputs, test ? 1 : 0));
     for (int in = 0; in < lines; ++in) core->rawInputs[in] = input(in);
+
+    // A measurement: record its inputs as they arrived, then play its signal in place of its input
+    // and silence the inputs it mutes.
+    feral_measure *measure = core->measureLatest.load();
+    core->measureHeld.store(measure);
+    const bool measuring = measure && !measure->done.load(std::memory_order_acquire);
+    int measureAt = 0, measureFrames = 0;
+    core->measureEarly = core->measureLate = 1;
+    if (measuring) {
+        measureAt = measure->position.load(std::memory_order_relaxed);
+        measureFrames = std::max(0, std::min(frames, measure->recordFrames - measureAt));
+        for (size_t slot = 0; slot < measure->recordInputs.size(); ++slot) {
+            const int in = measure->recordInputs[slot];
+            const float *src = in < lines ? core->rawInputs[in] : nullptr;
+            float *dst = measure->recordings[slot].data() + measureAt;
+            if (src) std::copy(src, src + measureFrames, dst);
+            else std::fill(dst, dst + measureFrames, 0.0f);
+        }
+        const int signalFrames = static_cast<int>(measure->signal.size());
+        for (int n = 0; n < frames; ++n) {
+            const int k = measureAt + n;
+            measure->chunk[static_cast<size_t>(n)] = k < signalFrames ? measure->signal[static_cast<size_t>(k)] : 0.0f;
+        }
+        for (int in = 0; in < lines; ++in) {
+            if (in == measure->playInput) core->rawInputs[in] = measure->chunk.data();
+            else if (measure->muted[in]) core->rawInputs[in] = nullptr;
+        }
+        core->measureEarly = measure->early;
+        core->measureLate = measure->late;
+    }
     const feral_motion_params &motion = next ? next->motion : kStill;
     processInputs(core, next, core->rawInputs, lines, frames, block, motion);
     core->preLinesUsed = std::max(core->preLinesUsed, lines);
@@ -2276,6 +2386,19 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
             break;
         }
     }
+    if (measuring) {
+        const int play = measure->playOutput;
+        if (measure->quiet) {
+            for (int out = 0; out < rendered; ++out)
+                if (outputs[out]) std::fill(outputs[out], outputs[out] + frames, 0.0f);
+        }
+        if (play >= 0 && play < rendered && outputs[play]) {
+            const float *x = measure->chunk.data();
+            for (int n = 0; n < frames; ++n) outputs[play][n] += x[n];
+        }
+        measure->position.store(measureAt + measureFrames, std::memory_order_release);
+        if (measureAt + measureFrames >= measure->recordFrames) measure->done.store(1, std::memory_order_release);
+    }
     renderMonitor(core, outputs, rendered, frames, block, lines);
     venueAfterOutputs(core, outputs, rendered, frames);
     core->writeIndex = block + static_cast<uint32_t>(frames);
@@ -2296,6 +2419,8 @@ void renderBlock(feral_core *core, const float *const *inputs, int num_inputs, f
                    core->outputPower[out]);
     }
     core->meteredOutputs = std::max(core->meteredOutputs, rendered);
+    core->blocksDone.fetch_add(1);
+    core->inBlock.store(false);
 }
 
 }

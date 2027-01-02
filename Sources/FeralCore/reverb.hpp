@@ -33,9 +33,23 @@ public:
             apSize = std::max(apSize, apLen[i]);
         }
         memory = static_cast<float *>(std::calloc(static_cast<size_t>(N) * lineSize + preSize + kDiffusers * apSize, sizeof(float)));
+        clusterSize = powerOfTwo(static_cast<uint32_t>(FERAL_ROOM_MAX_CLUSTER * fs + FERAL_MAX_FRAMES + 8));
+        const int cbase[kClusterDiffusers] = {151, 227};
+        clusterApSize = 0;
+        for (int i = 0; i < kClusterDiffusers; ++i) {
+            for (int j = 0; j < N; ++j) {
+                clusterApLen[j][i] = std::max(1, static_cast<int>(std::lround(cbase[i] * (1 + 0.07 * j) * fs / 48000.0)));
+                clusterApSize = std::max(clusterApSize, clusterApLen[j][i]);
+            }
+        }
+        clusterMemory = static_cast<float *>(std::calloc(
+            static_cast<size_t>(N) * clusterSize + static_cast<size_t>(N) * kClusterDiffusers * clusterApSize, sizeof(float)));
     }
 
-    ~RoomRuntime() { std::free(memory); }
+    ~RoomRuntime() {
+        std::free(memory);
+        std::free(clusterMemory);
+    }
 
     RoomRuntime(const RoomRuntime &) = delete;
     RoomRuntime &operator=(const RoomRuntime &) = delete;
@@ -108,6 +122,15 @@ public:
         feedback += a * (targetFeedback - feedback);
         objectGain += a * (targetObjectGain - objectGain);
         diffusion += a * (targetDiffusion - diffusion);
+        const float late0 = lateNow, cluster0 = clusterNow;
+        const float lateTarget = std::isfinite(p.late) ? std::clamp(p.late, 0.0f, 16.0f) : 1.0f;
+        const float clusterTarget = std::isfinite(p.cluster) ? std::clamp(p.cluster, 0.0f, 16.0f) : 0.0f;
+        lateNow = lateTarget;
+        clusterNow = clusterTarget;
+        setCluster(p);
+        const bool clusterOn = cluster0 > 0 || clusterTarget > 0;
+        const float clusterG = 0.65f * clusterDiffusion;
+        const uint32_t cmask = clusterSize - 1;
 
         // Pre-delay: write the block, then read it back at the pre-delay (crossfading to a new one).
         const uint32_t preMask = preSize - 1;
@@ -136,6 +159,42 @@ public:
         for (int n = 0; n < frames; ++n) {
             // The input, pre-delayed.
             const uint32_t at = preWrite + static_cast<uint32_t>(n);
+            const float t = static_cast<float>(n + 1) * inv;
+            const float lateGain = late0 + (lateNow - late0) * t;
+            // The cluster hears the pre-delayed input on every line (with the line's sign) and each
+            // line's own input, kept for FERAL_ROOM_MAX_CLUSTER.
+            {
+                const float xc = pre[(at - static_cast<uint32_t>(predelay)) & preMask];
+                for (int j = 0; j < N; ++j) {
+                    float *h = clusterMemory + static_cast<size_t>(j) * clusterSize;
+                    h[clusterWrite & cmask] = (sign(j) ? -xc : xc) + (lineIn && lineIn[j] ? lineIn[j][n] : 0.0f);
+                }
+            }
+            float cl[N] = {};
+            if (clusterOn) {
+                const float cg = cluster0 + (clusterNow - cluster0) * t;
+                for (int j = 0; j < N; ++j) {
+                    float c = 0;
+                    for (int k = 0; k < kClusterTaps; ++k) {
+                        const float *h = clusterMemory + static_cast<size_t>(clusterFrom[j][k]) * clusterSize;
+                        c += clusterGain[j][k] * h[(clusterWrite - clusterAt[j][k]) & cmask];
+                    }
+                    if (clusterG > 0) {
+                        for (int i = 0; i < kClusterDiffusers; ++i) {
+                            float *ap = clusterMemory + static_cast<size_t>(N) * clusterSize
+                                + (static_cast<size_t>(j) * kClusterDiffusers + i) * clusterApSize;
+                            int &pos = clusterApPos[j][i];
+                            const float d = ap[pos];
+                            const float y = d - clusterG * c;
+                            ap[pos] = c + clusterG * y;
+                            c = y;
+                            if (++pos == clusterApLen[j][i]) pos = 0;
+                        }
+                    }
+                    cl[j] = cg * c;
+                }
+            }
+            ++clusterWrite;
             float in = 0;
             for (int k = 0; k < onsetTaps; ++k) in += onsetGain[k] * pre[(at - static_cast<uint32_t>(predelay + onsetAt[k])) & preMask];
             if (fadeLeft > 0) {
@@ -161,7 +220,6 @@ public:
             in *= unitary ? objectGain : inputGain;
 
             // Read every line, filter it (three-band decay), and send it out.
-            const float t = static_cast<float>(n + 1) * inv;
             float v[N];
             for (int j = 0; j < N; ++j) {
                 const double d = d0[j] + (d1[j] - d0[j]) * t;
@@ -185,7 +243,7 @@ public:
                 lp2[j] += c2 * (lp2a[j] - lp2[j]);
                 const float s = gain[j][0] * lp1[j] + gain[j][1] * (lp2[j] - lp1[j]) + gain[j][2] * (y - lp2[j]);
                 v[j] = s;
-                if (!unitary) out[j][n] = filtered(j, s);
+                if (!unitary) out[j][n] = filtered(j, lateGain * s + cl[j]);
             }
             // Mix them (a fast Walsh-Hadamard transform, scaled to be lossless) and write them back
             // with the input, which goes into every line with its own sign.
@@ -209,7 +267,7 @@ public:
                     line[lineWrite & mask] = w;
                     // The all-pass's output, less its instantaneous part for the summed sends (they
                     // get the tail only, like a normal room's).
-                    out[j][n] = filtered(j, g * (w - object) + m);
+                    out[j][n] = filtered(j, lateGain * (g * (w - object) + m) + cl[j]);
                 }
             } else {
                 for (int j = 0; j < N; ++j) {
@@ -255,6 +313,50 @@ private:
     float lp1[N] = {}, lp2[N] = {}, lp1a[N] = {}, lp2a[N] = {};
     float interp[N] = {}; // each line's all-pass interpolator's last output
     int seed = 0;
+
+    // The cluster: per line, taps of the lines' inputs (clusterFrom) at these ages and gains, then
+    // two all-passes.
+    static constexpr int kClusterTaps = 8;
+    static constexpr int kClusterDiffusers = 2;
+    float *clusterMemory = nullptr;
+    uint32_t clusterSize = 0, clusterWrite = 0;
+    int clusterApSize = 0;
+    int clusterApLen[N][kClusterDiffusers] = {};
+    int clusterApPos[N][kClusterDiffusers] = {};
+    int clusterFrom[N][kClusterTaps] = {};
+    uint32_t clusterAt[N][kClusterTaps] = {};
+    float clusterGain[N][kClusterTaps] = {};
+    float clusterDiffusion = 0;
+    float lastSpan = -1;
+    int lastClusterSeed = -1;
+    float lateNow = 1, clusterNow = 0;
+
+    /// Lays out the cluster's taps over its span (only when it or the seed changed): denser with
+    /// time, as a room's reflections are (their count grows with the cube of the time), each louder
+    /// the earlier it comes, with its own sign, and per line adding up to the input's energy.
+    void setCluster(const feral_room_params &p) {
+        clusterDiffusion = std::isfinite(p.cluster_diffusion) ? std::clamp(p.cluster_diffusion, 0.0f, 1.0f) : 0.0f;
+        const float span = std::isfinite(p.cluster_span)
+            ? std::clamp<float>(p.cluster_span, 16.0f, static_cast<float>(FERAL_ROOM_MAX_CLUSTER * fs)) : static_cast<float>(0.08 * fs);
+        if (span == lastSpan && seed == lastClusterSeed) return;
+        lastSpan = span;
+        lastClusterSeed = seed;
+        auto hash = [](double v) { const double x = std::sin(v) * 43758.5453; return x - std::floor(x); };
+        for (int j = 0; j < N; ++j) {
+            double sum = 0;
+            for (int k = 0; k < kClusterTaps; ++k) {
+                const double u = hash(12.9898 * (j * kClusterTaps + k + 1) + 78.233 * (seed + 1));
+                const double x = (k + u) / kClusterTaps;
+                const double at = span * (0.12 + 0.88 * std::cbrt(x));
+                clusterAt[j][k] = static_cast<uint32_t>(std::max(1.0, std::round(at)));
+                clusterFrom[j][k] = (j + 1 + 5 * k) % N;
+                const double g = (span / at) * (hash(3.17 * (j * kClusterTaps + k) + 1.9 * seed + 0.5) < 0.5 ? -1 : 1);
+                clusterGain[j][k] = static_cast<float>(g);
+                sum += g * g;
+            }
+            for (int k = 0; k < kClusterTaps; ++k) clusterGain[j][k] = static_cast<float>(clusterGain[j][k] / std::sqrt(sum));
+        }
+    }
 
     // Onset: the summed input read at these offsets after the pre-delay, at these gains.
     static constexpr int kOnsetTaps = 8;
@@ -376,6 +478,11 @@ private:
         std::fill(interp, interp + N, 0.0f);
         for (auto &f : hp) f = {};
         for (auto &f : lo) f = {};
+        std::memset(clusterMemory, 0, (static_cast<size_t>(N) * clusterSize
+                                       + static_cast<size_t>(N) * kClusterDiffusers * clusterApSize) * sizeof(float));
+        for (auto &row : clusterApPos) std::fill(row, row + kClusterDiffusers, 0);
+        lateNow = std::isfinite(p.late) ? std::clamp(p.late, 0.0f, 16.0f) : 1.0f;
+        clusterNow = std::isfinite(p.cluster) ? std::clamp(p.cluster, 0.0f, 16.0f) : 0.0f;
         lastLine = -1;
         lastHpf = lastLpf = -1;
         updateTargets(p);

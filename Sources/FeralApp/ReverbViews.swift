@@ -257,6 +257,8 @@ struct RoomInspector: View {
                 Text("Tail")
             }
             LateSection(room: room, state: state) { change in set { change(&$0.late) } }
+            ClusterSection(room: room) { change in set(change) }
+            TrimsSection(state: state, room: room) { change in set(change) }
             Section {
                 LabeledContent("Width (m)") { NumberField(title: "m", value: room.width) { v in set { $0.width = v } }.labelsHidden() }
                 LabeledContent("Depth (m)") { NumberField(title: "m", value: room.depth) { v in set { $0.depth = v } }.labelsHidden() }

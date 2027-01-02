@@ -36,6 +36,8 @@ final class EngineModel: ObservableObject {
     private var deviceTimer: Timer?
     /// The patch between the sound card's channels and the engine's inputs and outputs.
     @Published private(set) var patch: PatchInfo?
+    /// The room calibration (the Active Acoustics window's Calibration section).
+    @Published private(set) var calibration = CalibrationStatus()
 
     private var mirror = MirroredShow()
     private var client: ControlClient?
@@ -58,6 +60,7 @@ final class EngineModel: ObservableObject {
                 self.client?.send(.watch(meters: true, activity: true))
                 self.client?.send(.listDevices)
                 self.client?.send(.getPatch)
+                self.client?.send(.calibrate(action: .status))
                 if let input = self.spectrumWanted.last { self.client?.send(.analyse(input: input)) }
             } else {
                 self.state = nil; self.status = nil; self.mirror = MirroredShow()
@@ -96,6 +99,8 @@ final class EngineModel: ObservableObject {
             spectrum.update(frame)
         case .motion(let m):
             motionStore.update(m)
+        case .calibration(let c):
+            if calibration != c { calibration = c }
         }
     }
 
@@ -116,6 +121,8 @@ final class EngineModel: ObservableObject {
     func setChannelCounts(inputs: Int?, outputs: Int?) { send(.setChannelCounts(inputs: inputs, outputs: outputs)) }
 
     func send(_ request: Request) { client?.send(request) }
+
+    func calibrate(_ action: CalibrationAction) { send(.calibrate(action: action)) }
 
     /// A view showing input n's spectrum appeared: the engine analyses the newest one wanted.
     func wantSpectrum(input n: Int) {
