@@ -42,7 +42,7 @@ An output group is a set of speakers and the algorithm that pans sources over th
 - **Delay and Robin Plus**: **Precedence** (how long after the natural sound the speakers arrive, typically 5 to 15 ms), **Roll-off** (6 dB per doubling by default), **Distance offset** (automatic leaves the nearest speaker with only the precedence).
 - **VBAP**: **Pan around the listener** or its own reference point, and roll-off.
 - **DBAP**: **Blur** keeps one speaker from taking everything when a source sits on it, and roll-off.
-- **KNN**: **Neighbours (K)**, how many of the nearest speakers may play, and the spread (degrees) over which the others fade out.
+- **KNN**: **Neighbours (K)**, how many of the nearest speakers may play, and the spread (degrees) over which the others fade out. A source right on the listener has no direction, so its K nearest speakers by distance play.
 - **SPCAP**: **Tightness**.
 - **Pan**: **Pan law** (3 dB constant power, 4.5 dB or 6 dB linear).
 - **Dimensions**: every algorithm can be **2D** (only the plan counts and height is ignored) or **3D**. VBAP picks 2D by itself when its speakers are all at about one height.

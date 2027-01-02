@@ -339,10 +339,11 @@ Directions directions(const feral_point *speakers, int count, feral_point source
 double angleBetween(const V3 &a, const V3 &b) { return std::acos(std::clamp(dot(a, b), -1.0, 1.0)); }
 
 /// Normalises, rolls off with distance and applies the weights; a source at the reference plays
-/// equally from every speaker.
-void finish(std::vector<double> &g, const Directions &d, const double *weights, const feral_pan_params *p, float *gains) {
+/// equally from every speaker (unless `keep`: the panner chose its speakers some other way).
+void finish(std::vector<double> &g, const Directions &d, const double *weights, const feral_pan_params *p, float *gains,
+            bool keep = false) {
     const int n = static_cast<int>(g.size());
-    if (d.distance <= 1e-6) std::fill(g.begin(), g.end(), 1.0);
+    if (d.distance <= 1e-6 && !keep) std::fill(g.begin(), g.end(), 1.0);
     normalisePower(g.data(), n);
     const double dr = p->reference_distance > 0 ? p->reference_distance : d.meanDistance;
     const double level = p->rolloff > 0 && d.distance > dr ? std::pow(dr / d.distance, p->rolloff) : 1;
@@ -359,10 +360,24 @@ void feral_knn_render(const feral_point *speakers, const double *weights, int co
     const Directions d = directions(speakers, count, source, p);
     std::vector<double> theta(count), g(count, 0.0);
     std::vector<int> order(count);
+    const int K = std::clamp(p->neighbours, 1, count);
+    if (d.distance <= 1e-6) {
+        // On the reference there is no direction: the K speakers nearest the source itself play,
+        // still as few as possible.
+        auto far = [&](int k) {
+            V3 v = v3(speakers[k]) - v3(source);
+            if (p->planar) v.z = 0;
+            return length(v);
+        };
+        for (int k = 0; k < count; ++k) order[k] = k;
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return far(a) < far(b); });
+        for (int i = 0; i < K; ++i) g[order[i]] = 1;
+        finish(g, d, weights, p, gains, true);
+        return;
+    }
     for (int k = 0; k < count; ++k) { theta[k] = angleBetween(d.source, d.speakers[k]); order[k] = k; }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return theta[a] < theta[b]; });
     constexpr double fade = 5 * M_PI / 180;
-    const int K = std::clamp(p->neighbours, 1, count);
     const double r = std::max(0.0, p->spread) * M_PI / 180 + fade;
     const double nearest = theta[order[0]];
     auto weight = [&](int rank) { return std::max(0.0, 1 - (theta[order[rank]] - nearest) / r); };
