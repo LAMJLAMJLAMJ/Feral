@@ -68,6 +68,62 @@ final class RenderCoreTests: XCTestCase {
         XCTAssertEqual(r[1], 10.48, accuracy: 0.05)
     }
 
+    func testThreeInputRingCompressesAlike() throws {
+        // A multichannel stem links each channel to the next and the last back to the first.
+        let core = RenderCore(sampleRate: 48_000)
+        let state = RenderState(inputs: 3, outputs: 3)
+        for k in 0..<3 { state.addGain(input: k, output: k, gain: 1) }
+        let comp = Compressor(on: true, thresholdDB: -20, ratio: 4, attackMS: 0.01, releaseMS: 1000, makeupDB: 0)
+        for k in 0..<3 { state.setInput(k, InputParams(eq: nil, compressor: comp, link: (k + 1) % 3, sampleRate: 48_000)) }
+        try core.publish(state)
+        let out = TestBuffers(channels: 3, frames: frames)
+        for _ in 0..<20 {
+            // The last channel is the loud one: it drives the other two.
+            render(core.pointer, TestBuffers(channels: 3, frames: frames) { c, _ in c == 2 ? 0.5 : 0.01 }, out)
+        }
+        XCTAssertEqual(out[2][frames - 1], 0.1 * pow(5, 0.25), accuracy: 1e-3)
+        XCTAssertEqual(out[0][frames - 1], 0.01 * pow(5, -0.75), accuracy: 1e-4)
+        XCTAssertEqual(out[1][frames - 1], 0.01 * pow(5, -0.75), accuracy: 1e-4)
+        let r = core.readReduction(inputs: 3)
+        for k in 0..<3 { XCTAssertEqual(r[k], 10.48, accuracy: 0.05) }
+    }
+
+    func testDualBandWeighsTheBandsEitherSideOfTheCrossover() throws {
+        // Three inputs with a 400 Hz crossover: low band only, high band only, and both at unity.
+        let core = RenderCore(sampleRate: 48_000)
+        let state = RenderState(inputs: 3, outputs: 3)
+        for k in 0..<3 { state.addGain(input: k, output: k, gain: 1) }
+        for (k, g) in [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].enumerated() {
+            var p = InputParams()
+            p.setDualBand(low: g.0, high: g.1, hz: 400, sampleRate: 48_000)
+            state.setInput(k, p)
+        }
+        try core.publish(state)
+        func rms(_ hz: Double) -> [Double] {
+            var phase = 0.0
+            var sums = [0.0, 0.0, 0.0]
+            let out = TestBuffers(channels: 3, frames: 256)
+            for block in 0..<80 {
+                let start = phase
+                render(core.pointer, TestBuffers(channels: 3, frames: 256) { _, n in
+                    Float(sin(start + 2 * .pi * hz * Double(n) / 48_000))
+                }, out)
+                phase += 2 * .pi * hz * 256 / 48_000
+                if block >= 40 { for c in 0..<3 { for n in 0..<256 { sums[c] += Double(out[c][n] * out[c][n]) } } }
+            }
+            return sums.map { ($0 / (40 * 256)).squareRoot() * 2.0.squareRoot() }
+        }
+        let low = rms(50), high = rms(5000)
+        XCTAssertEqual(low[0], 1, accuracy: 0.02, "the low band passes 50 Hz")
+        XCTAssertLessThan(low[1], 0.01, "the high band takes none of it")
+        XCTAssertLessThan(high[0], 0.01)
+        XCTAssertEqual(high[1], 1, accuracy: 0.02)
+        // Both at unity: the bands add back up flat (an all-pass).
+        XCTAssertEqual(low[2], 1, accuracy: 0.02)
+        XCTAssertEqual(high[2], 1, accuracy: 0.02)
+        XCTAssertEqual(rms(400)[2], 1, accuracy: 0.02)
+    }
+
     func testGateClosesHoldsAndOpensWithItsLinkedPartner() throws {
         let core = RenderCore(sampleRate: 48_000)
         let state = RenderState(inputs: 2, outputs: 2)

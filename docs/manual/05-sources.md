@@ -6,6 +6,7 @@ In the sidebar's **Sources** list:
 
 - **+** (⇧⌘N) adds a mono source on the next free Feral input.
 - **Stereo** (⌥⌘N) adds a stereo source: a left and a right source on two free inputs, shown as one source.
+- **Multichannel** adds a bed (LCR, quad, 5.1, 7.1, 7.1.4, 9.1.6, Auro-3D, 22.2 and the rest) or an ambisonic stem (1st, 2nd or 3rd order) on that many free inputs in a row, shown as one source ([below](#multichannel-sources)).
 - Right-click a source to **duplicate** or **delete** it, or put it in a group. The inspector has **Duplicate** and **Delete source…** at the bottom.
 - With several selected, right-click to delete them all, add them to a group, take them out of one, or make a new group; the Delete key deletes them after a confirmation.
 
@@ -21,6 +22,7 @@ From the top:
 - **Name and position**: name, x, y, z, and the same as **azimuth, elevation and distance** from the listener. **Snap to nearest speaker** moves the source onto the nearest speaker of the groups it sends to. **Position from** shows the owner, with **Hand back to cues**.
 - **Level**: gain, mute and **Spread** (widens the source in every algorithm; see [Input processing](06-processing.md#spread)).
 - **Distance** and **Reverb** ([Input processing](06-processing.md#distance-modelling), [Reverb rooms](09-reverb.md)).
+- **Multichannel source** or **Ambisonic source** (for a multichannel source only, at the top; [below](#multichannel-sources)).
 - **Stereo** (for a pair only; below).
 - **Input**: **Room mic (active acoustics)** ([Active acoustics](14-active-acoustics.md)), trim, **Invert polarity** and delay.
 - **Gate**, **EQ** and **Compressor** ([Input processing](06-processing.md)).
@@ -42,7 +44,38 @@ A stereo source is two sources shown as one in the list and the mixer. Its inspe
 - **Editing**: which side's name, input and position you edit.
 - **Paired**: on, the two move together; **Spacing** sets the azimuth between them (0 puts them on top of each other).
 - Turn **Paired** off to place each side freely; turning it on again moves them together from there. The plan joins the pair with a line, dashed while unpaired.
-- A pair's level, mute, gate, EQ and compressor are always the same on both sides, and both sides duck together from the louder one.
+- A pair's level, mute, gate, EQ, compressor and sends are always the same on both sides, and both sides duck together from the louder one.
+
+## Multichannel sources
+
+A multichannel source brings in a bed or an ambisonic recording as one source. Each channel is still a source of its own, on its own Feral input, but the list and the mixer show one row and one strip (with a thin meter per channel), and deleting it deletes every channel. Pick the format from **Multichannel** in the Sources list; the channels go on that many free Feral inputs in a row. Set which card inputs feed them in **Audio > Patch** as usual.
+
+Level, mute, trim, polarity, delay, gate, EQ, compressor, spread, distance, reverb and sends are always the same on every channel (the LFE channel has no sends of its own, only its LFE send), and the gates and compressors all duck together from the loudest channel.
+
+### Beds
+
+A bed's channels sit at their format's standard angles round the listener, the same angles as the speaker layout presets. In the **Multichannel source** and **Ambisonic source** sections, drag a slider or type a value in the box beside it (Return sends it). Renaming the source renames its channels too ("Drums L", "Drums R"). The **Multichannel source** section:
+
+- **Channel order**: **SMPTE (L R C LFE Ls Rs)**, the WAV and Dolby order and the default, or **Film (L C R Ls Rs … LFE)**, Pro Tools' default. Changing it renames the channels and puts them at their new angles.
+- **Move together**: on, dragging one channel moves the whole bed. Turn it off to place a channel on its own.
+- **Azimuth**, **Elevation** and **Distance** turn, raise and move the whole bed round its centre. Azimuth is where its front (the centre channel) points.
+- The bed's centre starts on the listener. With **Move together** on, **Name and position** shows **Centre x (m)**, **Centre y (m)** and **Centre z (m)** instead of the channel's own position: type 0, 0, 0 and the whole bed moves so its centre is there, every channel keeping its place round it. Dragging the bed on the plan moves its centre too. With **Move together** off, the fields are the channel's own again.
+- **Spread**: 100 % puts each channel at its format's angle. Less pulls them towards the front (at 50 % a 5.1's surrounds sit at ±55°), and more pushes them round, up to 200 %.
+- **Put the channels back at their angles** undoes any channel you moved by hand.
+- **Editing**: which channel the name, Feral input and position fields below edit.
+
+The LFE channel plays only into the LFE group, at its own **LFE send**, and keeps its own EQ. It is not drawn on the plan.
+
+### Ambisonic stems
+
+An ambisonic stem is decoded over 50 virtual speakers round the listener, and those play through the stem's speaker groups like any source, so VBAP, DBAP, Delay and every other algorithm all work. Only its first channel (W) is drawn on the plan, with a dashed ring at the virtual speakers' distance. That dot is the sound field's handle: drag it round the listener to turn the field. A cue, a Motion clip or OSC that moves it turns the field the same way. The **Ambisonic source** section:
+
+- **Channels**: **AmbiX (ACN, SN3D)**, the default (IEM, SPARTA, Reaper), **ACN, N3D**, or **FuMa (W X Y Z, first order)** for old B-format recordings.
+- **Turn (yaw)**, **Tilt (pitch)** and **Roll** rotate the field. **Distance** is how far away the virtual speakers sit, which matters to Delay and DBAP groups.
+- **Dual band** (on for a new stem) decodes with plain weights below the **Crossover** and max-rE weights above it, at the same level either side. Plain weights keep the low end full and in phase; max-rE makes the high end sharper. The crossover starts at 400 Hz (100 Hz to 2 kHz): lower it for a big rig or a wide audience area, raise it for a small one. Turn **Dual band** off for max-rE at every frequency. On an even sphere, turn on **Decode straight to these speakers** in the speaker group ([Speakers](07-speakers.md#ambisonics)). Reverb sends and headphone PFL take the whole signal, from before the split.
+- **Editing**: which channel the fields below edit.
+
+Only W feeds the reverb room, with no early reflections, and only W plays in **PFL**. In a Delay group the stem plays without delays, since a decoded field has no single position to time from.
 
 ## Source groups
 

@@ -19,14 +19,14 @@ For the headphones: **Audio > Patch**, **Outputs**, patch Binaural L and R to ca
 
 ## The Max test patch
 
-`max/FeralTest.maxpat` has test sources (pink noise, sine, clicks or a file) into Feral inputs 1 and 2, a plan that drags sources over OSC and draws Feral's speakers, source and room controls, meters for every output, and headphones. See [max/README.md](../../max/README.md) for the one-time setup (an aggregate device called "Feral Max" with BlackHole first and your headphones second, for Max only; Feral itself stays on BlackHole).
+`max/FeralTest.maxpat` has two test sources (pink noise, sine, clicks or a file), each into the Feral input its **to Feral input** box picks (1 to 32; 1 and 2 to start with), a plan that drags sources over OSC and draws Feral's speakers, source and room controls, meters for every output, and headphones. See [max/README.md](../../max/README.md) for the one-time setup (an aggregate device called "Feral Max" with BlackHole first and your headphones second, for Max only; Feral itself stays on BlackHole).
 
 ```sh
 cd ~/Documents/GitHub/Feral
 open max/FeralTest.maxpat
 ```
 
-Click the speaker (Audio on), pick pink noise for input 1 and drag source 1 on the plan: the meters follow it.
+Click the speaker (Audio on), pick pink noise for test source 1 and drag source 1 on the plan: the meters follow it.
 
 ## Other checks
 

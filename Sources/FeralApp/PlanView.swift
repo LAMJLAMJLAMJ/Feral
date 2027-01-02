@@ -317,7 +317,23 @@ struct PlanView: View {
             ctx.stroke(line, with: .color(g.color.opacity(0.7)),
                        style: StrokeStyle(lineWidth: 2, dash: g.linked ? [] : [4, 3]))
         }
-        for s in state.show.sources {
+        // Ambisonic stems: a dashed ring at their virtual speakers' distance, with a tick to the handle.
+        for g in state.show.sourceGroups where g.stem?.isAmbisonic == true {
+            guard let first = g.sources.first.flatMap({ state.source($0) }) else { continue }
+            var handle = first.position
+            if let drag, drag.target == .source(first.id) { handle = drag.position }
+            let l = state.system.listener.position
+            let centre = f.point(l)
+            let edge = f.point(Position(l.x + hypot(handle.x - l.x, handle.y - l.y), l.y, l.z))
+            let radius = abs(edge.x - centre.x)
+            ctx.stroke(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius)),
+                       with: .color(first.color.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            var tick = Path()
+            tick.move(to: centre)
+            tick.addLine(to: f.point(handle))
+            ctx.stroke(tick, with: .color(first.color.opacity(0.35)), lineWidth: 1)
+        }
+        for s in state.show.sources where !state.isHiddenStemMember(s.id) {
             var position = s.position
             if let drag, drag.target == .source(s.id) { position = drag.position }
             let c = f.point(position)
@@ -365,7 +381,8 @@ struct PlanView: View {
 
     private func hit(_ p: CGPoint, _ f: PlanFrame) -> Selection? {
         func distance(_ q: Position) -> CGFloat { hypot(f.point(q).x - p.x, f.point(q).y - p.y) }
-        if let s = state.show.sources.min(by: { distance($0.position) < distance($1.position) }), distance(s.position) <= 14 {
+        if let s = state.show.sources.filter({ !state.isHiddenStemMember($0.id) }).min(by: { distance($0.position) < distance($1.position) }),
+           distance(s.position) <= 14 {
             return .source(s.id)
         }
         if let s = state.system.speakers.min(by: { distance($0.position) < distance($1.position) }), distance(s.position) <= 10 {

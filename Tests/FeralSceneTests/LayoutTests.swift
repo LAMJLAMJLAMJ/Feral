@@ -113,4 +113,18 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(again.group?.name, "Surround (2)")
         XCTAssertEqual(again.lfeSpeakers?.count, 2)
     }
+
+    func testDeletingALayoutsGroupTakesItsLFE() throws {
+        var state = ShowState(show: Show(name: "L"))
+        for c in try state.layout(LayoutRequest(preset: "5.1"), outputs: 128).commands { _ = try state.apply(c) }
+        let g = state.show.groups[0]
+        XCTAssertEqual(g.speakers.count, 5)
+        let gone = state.speakersDeletedWith(g)
+        XCTAssertEqual(gone.count, 6)
+        XCTAssertTrue(gone.contains(state.system.lfeSpeakers[0]))
+        // A layout added before speakers remembered their group: found by its output.
+        var old = state
+        for k in old.system.speakers.indices { old.system.speakers[k].layoutGroup = nil }
+        XCTAssertEqual(old.speakersDeletedWith(g).count, 6)
+    }
 }

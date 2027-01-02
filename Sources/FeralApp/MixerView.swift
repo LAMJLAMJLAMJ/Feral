@@ -85,11 +85,11 @@ struct MixerView: View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 2) {
                 if groupsFirst {
-                    if !state.show.sourceGroups.contains(where: { !$0.stereo }) {
+                    if !state.show.sourceGroups.contains(where: { !$0.isMultichannel }) {
                         Text("No source groups yet. Make one with the Group button in the Sources list (⇧⌘G).")
                             .foregroundStyle(.secondary).padding()
                     }
-                    ForEach(state.show.sourceGroups.filter { !$0.stereo }) { g in
+                    ForEach(state.show.sourceGroups.filter { !$0.isMultichannel }) { g in
                         GroupStrip(model: model, group: g, state: state, selected: selection == .sourceGroup(g.id)) {
                             selection = .sourceGroup(g.id)
                         }
@@ -114,7 +114,8 @@ struct MixerView: View {
     }
 
     private func isRightOfPair(_ id: UUID, _ state: ShowState) -> Bool {
-        state.show.sourceGroups.contains { $0.stereo && $0.sources.count >= 2 && $0.sources[1] == id && state.source($0.sources[0]) != nil }
+        if let m = state.stem(of: id), m.index > 0, let first = m.group.sources.first, state.source(first) != nil { return true }
+        return state.show.sourceGroups.contains { $0.stereo && $0.sources.count >= 2 && $0.sources[1] == id && state.source($0.sources[0]) != nil }
     }
 }
 
@@ -170,9 +171,13 @@ private struct SourceStrip: View {
         let groupMuted = groups.contains { $0.mute }
         let pair = state.show.sourceGroups.first { $0.stereo && $0.sources.first == source.id }
         let right = pair.flatMap { $0.sources.count >= 2 ? state.source($0.sources[1]) : nil }
+        let stem = state.stem(of: source.id).flatMap { $0.index == 0 ? $0 : nil }
+        let channels = stem.map { $0.group.sources.compactMap { state.source($0) } } ?? []
         let comp = source.compressor ?? .off
         StripFrame(selected: selected) {
-            if let pair, let right {
+            if let stem {
+                StripTitle(number: stem.stem.shortTitle, name: stem.group.name, color: source.color, select: select)
+            } else if let pair, let right {
                 StripTitle(number: "\(source.number)·\(right.number)", name: pair.name, color: source.color, select: select)
             } else {
                 StripTitle(number: "\(source.number)", name: source.name ?? "Source \(source.number)", color: source.color, select: select)
@@ -180,15 +185,25 @@ private struct SourceStrip: View {
             InputControls(model: model, source: source)
             ProcessingButtons(model: model, source: source)
             HStack(spacing: 2) {
-                ForEach(groups.filter { !$0.stereo }) { g in
+                ForEach(groups.filter { !$0.isMultichannel }) { g in
                     RoundedRectangle(cornerRadius: 2).fill(g.color).frame(width: 10, height: 4).help(g.label)
                 }
             }
             .frame(height: 4)
             HStack(spacing: 3) {
                 Fader(value: source.gainDB) { model.update(source.id, SourceValues(gainDB: $0)) }
-                MeterBar(channel: meters.input(source.input), vertical: true, clear: { meters.clearClip(input: source.input) })
-                    .frame(width: right == nil ? 7 : 5)
+                if stem != nil {
+                    // Every channel, as thin bars.
+                    HStack(spacing: 0) {
+                        ForEach(channels.prefix(16)) { c in
+                            MeterBar(channel: meters.input(c.input), vertical: true, clear: { meters.clearClip(input: c.input) })
+                                .frame(width: channels.count > 8 ? 1.5 : 2.5)
+                        }
+                    }
+                } else {
+                    MeterBar(channel: meters.input(source.input), vertical: true, clear: { meters.clearClip(input: source.input) })
+                        .frame(width: right == nil ? 7 : 5)
+                }
                 if let right {
                     MeterBar(channel: meters.input(right.input), vertical: true, clear: { meters.clearClip(input: right.input) })
                         .frame(width: 5)

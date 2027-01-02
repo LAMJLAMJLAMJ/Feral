@@ -69,7 +69,7 @@ struct SnapshotScopeSections: View {
                 Toggle(isOn: Binding(get: { !members.isEmpty && inCount == members.count },
                                      set: { on in set(state.snapshot(snapshot, including: on ? members.filter { !stored.contains($0) } : members, on)) })) {
                     HStack {
-                        Text(g.stereo ? "\(g.name) (stereo)" : g.name)
+                        Text(g.stereo ? "\(g.name) (stereo)" : g.stem.map { "\(g.name) (\($0.shortTitle))" } ?? g.name)
                         if inCount > 0 && inCount < members.count {
                             Text("\(inCount) of \(members.count)").font(.caption).foregroundStyle(.orange)
                         }

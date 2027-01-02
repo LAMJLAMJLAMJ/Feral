@@ -344,6 +344,10 @@ public final class SpatialRenderer {
                 params.earlyEQ = b.earlyEQ.prefix(InputParams.busBands).map { Biquad($0, sampleRate: sampleRate) }
                 params.lateEQ = b.lateEQ.prefix(InputParams.busBands).map { Biquad($0, sampleRate: sampleRate) }
             }
+            if let a = source.ambisonic, let hz = a.crossoverHz {
+                let w = Ambisonics.dualBand(order: a.order)[Ambisonics.degree(a.acn)]
+                params.setDualBand(low: w.low, high: w.high, hz: hz, sampleRate: sampleRate)
+            }
             if !params.isPlain { state.setInput(source.input - 1, params) }
         }
         addReverb(to: state)
@@ -520,6 +524,17 @@ public final class SpatialRenderer {
             }
             let scale = sourceGain * pow(10, sendDB / 20) * g.gain
             let n = g.points.count
+            if let a = source.ambisonic {
+                // An ambisonic channel: its column of the group's decoder (straight, with no delays,
+                // even in a Delay group: one input can't take several delays to one speaker, and a
+                // decoded field has no one origin to time from).
+                let m = ambisonicDecoder(g, a)
+                for k in 0..<n where a.acn < m[k].count && abs(m[k][a.acn] * a.gain) > 1e-6 {
+                    result.append(Tap(output: g.outputs[k], group: g.config.name, delayed: false,
+                                      gain: Float(m[k][a.acn] * a.gain * scale), delay: 0))
+                }
+                continue
+            }
             let centreRender = render(g, at: p, width: source.width)
             var gains = centreRender.0
             let delays = centreRender.1
@@ -548,6 +563,33 @@ public final class SpatialRenderer {
             for o in lfeOutputs { result.append(Tap(output: o, group: "LFE", delayed: false, gain: g, delay: 0)) }
         }
         return result
+    }
+
+    /// The last ambisonic decoders made, by group name, for one field (its order and virtual
+    /// speakers): every channel of a stem shares them.
+    private var decoderCache: (key: AmbisonicChannel, decoders: [String: [[Double]]])?
+
+    /// A group's decoder for an ambisonic field: [speaker][ACN channel].
+    private func ambisonicDecoder(_ g: Group, _ a: AmbisonicChannel) -> [[Double]] {
+        var key = a
+        key.acn = 0; key.gain = 1
+        if let c = decoderCache, c.key == key, let m = c.decoders[g.config.name] { return m }
+        var direct: [[Double]]? = nil
+        if g.config.directAmbisonics {
+            // Each speaker's direction from the listener, turned back into the field's own frame.
+            let dirs = g.points.map { q -> (x: Double, y: Double, z: Double) in
+                let v = a.listener.polar(of: Position(q.x, q.y, q.z))
+                let az = v.azimuth * .pi / 180, el = v.elevation * .pi / 180
+                return Ambisonics.unrotate((cos(el) * cos(az), cos(el) * sin(az), sin(el)), yaw: a.yaw, pitch: a.pitch, roll: a.roll)
+            }
+            direct = Ambisonics.directDecoder(order: a.order, directions: dirs)
+        }
+        let m = direct ?? Ambisonics.groupDecoder(order: a.order,
+                                                  panning: a.points.map { p in render(g, at: p.c, width: 0).0.map(Double.init) },
+                                                  speakers: g.points.count)
+        if decoderCache?.key != key { decoderCache = (key, [:]) }
+        decoderCache?.decoders[g.config.name] = m
+        return m
     }
 
     /// One group's gains (with the speakers' weights) and delays for a source at `p`.

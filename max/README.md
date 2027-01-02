@@ -8,7 +8,8 @@
 ## What it has
 
 1. **Test sources**: pink noise, sine, clicks or a sound file, with level and meter, into Feral's
-   inputs 1 and 2 (`dac~ 1 2`).
+   inputs, each with a **to Feral input** box (1 to 32, default 1 and 2) picking which Feral
+   input it feeds, so any channel of a multichannel source can be tested.
 2. **Plan**: the speakers and sources as in the app. The speakers come from Feral itself and
    update when you add, move or remove speakers or apply a layout preset. Drag a source (or click to put the picked one
    there) and it sends `/feral/source/{n}/xyz`; height, an orbit (radius, seconds a turn) and
@@ -45,5 +46,5 @@ cd ~/path/to/Feral            # your Feral folder
 open max/FeralTest.maxpat
 ```
 
-Click the speaker (Audio on), pick **pink noise** for input 1 and drag source 1 on the plan: the
+Click the speaker (Audio on), pick **pink noise** for test source 1 and drag source 1 on the plan: the
 meters follow it. If your headphones are not 65 and 66, change **headphones on**.

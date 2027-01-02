@@ -19,7 +19,7 @@ Binaural L and R use two outputs of their own, so Feral can have at most 254 oth
 Each source's mixer strip and inspector have **S** and **PFL**. They only change the headphones, never the speakers.
 
 - **S** (solo): the headphones hear only the soloed sources, through their panning to the speakers, still binaural, with their own reverb.
-- **PFL**: the source's input after its EQ and compressor, before its fader, straight to the headphones in stereo: no binaural, no delay, no reverb. A stereo pair's sides go left and right; a mono source sits in the middle.
+- **PFL**: the source's input after its EQ and compressor, before its fader, straight to the headphones in stereo: no binaural, no delay, no reverb. A stereo pair's sides go left and right; a mono source sits in the middle. A bed's channels go left, right or to the middle by their side; an ambisonic stem plays only W, in the middle.
 - PFL wins over solo.
 - **Option-click** S or PFL to hear that source alone.
 - **Clear** in the Headphones panel goes back to the whole mix.

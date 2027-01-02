@@ -26,14 +26,17 @@ public struct SourceGroup: Codable, Equatable, Identifiable {
     public var colour: String?
     /// A stereo source: two members, left then right, spread by an azimuth spacing.
     public var stereo: Bool
+    /// A multichannel source (a 5.1 or 7.1.4 bed, an ambisonic stem): its members are its channels,
+    /// in order (see Stems.swift). None for a stereo pair or a plain group.
+    public var stem: Stem?
 
     public init(id: UUID = UUID(), number: Int, name: String, sources: [UUID] = [], gainDB: Double = 0,
-                mute: Bool = false, linked: Bool = true, colour: String? = nil, stereo: Bool = false) {
+                mute: Bool = false, linked: Bool = true, colour: String? = nil, stereo: Bool = false, stem: Stem? = nil) {
         self.id = id; self.number = number; self.name = name; self.sources = sources; self.gainDB = gainDB
-        self.mute = mute; self.linked = linked; self.colour = colour; self.stereo = stereo
+        self.mute = mute; self.linked = linked; self.colour = colour; self.stereo = stereo; self.stem = stem
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, name, sources, gainDB, mute, linked, colour, stereo }
+    enum CodingKeys: String, CodingKey { case id, number, name, sources, gainDB, mute, linked, colour, stereo, stem }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -46,6 +49,7 @@ public struct SourceGroup: Codable, Equatable, Identifiable {
         linked = try c.decodeIfPresent(Bool.self, forKey: .linked) ?? true
         colour = try c.decodeIfPresent(String.self, forKey: .colour)
         stereo = try c.decodeIfPresent(Bool.self, forKey: .stereo) ?? false
+        stem = try c.decodeIfPresent(Stem.self, forKey: .stem)
     }
 
     /// "2 Band".
@@ -226,6 +230,9 @@ public struct Speaker: Codable, Equatable, Identifiable {
     public var limiterReleaseMS: Double
     /// The speaker set (TiMax speaker type) whose settings Robin Plus applies to it; none for no set.
     public var set: UUID?
+    /// A layout's LFE speaker: the output group it was added with (it plays in the LFE group, not
+    /// in that one), so deleting the group with its speakers takes it too.
+    public var layoutGroup: UUID?
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, output: Int, position: Position, type: String? = nil,
                 delayMS: Double = 0, trimDB: Double = 0, invert: Bool = false, mute: Bool = false, eq: [EQBand] = [],
@@ -236,7 +243,7 @@ public struct Speaker: Codable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, number, name, output, position, type, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS, set
+        case id, number, name, output, position, type, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS, set, layoutGroup
     }
 
     public init(from decoder: Decoder) throws {
@@ -255,6 +262,7 @@ public struct Speaker: Codable, Equatable, Identifiable {
         limiterDB = try c.decodeIfPresent(Double.self, forKey: .limiterDB)
         limiterReleaseMS = try c.decodeIfPresent(Double.self, forKey: .limiterReleaseMS) ?? 200
         set = try c.decodeIfPresent(UUID.self, forKey: .set)
+        layoutGroup = try c.decodeIfPresent(UUID.self, forKey: .layoutGroup)
     }
 
     /// "3 Main L" or "3".
@@ -301,6 +309,9 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
     /// Robin Plus: calculate each speaker's level (off: every speaker at fixedLevelDB, with its trim).
     public var calculateLevels: Bool
     public var fixedLevelDB: Double
+    /// Ambisonic stems decode straight onto this group's speakers (energy-preserving), not through
+    /// virtual speakers and the group's panner: for an even sphere.
+    public var directAmbisonics: Bool
 
     public init(id: UUID = UUID(), number: Int, name: String, renderer: Renderer, speakers: [UUID], gainDB: Double = 0,
                 weightsDB: [String: Double] = [:], colour: String? = nil, precedenceMS: Double = 10, rolloff: Double = 1,
@@ -308,7 +319,7 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
                 dimensions: Int? = nil, blur: Double = 0.5, rolloffDB: Double = 6, neighbours: Int = 3, spread: Double = 30,
                 tightness: Double = 1, panLawDB: Double = 3) {
         self.neighbours = neighbours; self.spread = spread; self.tightness = tightness; self.panLawDB = panLawDB
-        calculateDelays = true; calculateLevels = true; fixedLevelDB = 0
+        calculateDelays = true; calculateLevels = true; fixedLevelDB = 0; directAmbisonics = false
         self.id = id; self.number = number; self.name = name; self.renderer = renderer; self.speakers = speakers
         self.gainDB = gainDB; self.weightsDB = weightsDB; self.colour = colour; self.precedenceMS = precedenceMS
         self.rolloff = rolloff; self.referenceDistance = referenceDistance; self.distanceOffset = distanceOffset
@@ -318,7 +329,7 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, number, name, renderer, speakers, gainDB, weightsDB, colour, precedenceMS, rolloff, referenceDistance,
              distanceOffset, reference, dimensions, blur, rolloffDB, neighbours, spread, tightness, panLawDB,
-             calculateDelays, calculateLevels, fixedLevelDB
+             calculateDelays, calculateLevels, fixedLevelDB, directAmbisonics
     }
 
     public init(from decoder: Decoder) throws {
@@ -347,6 +358,7 @@ public struct SpeakerGroup: Codable, Equatable, Identifiable {
         calculateDelays = try c.decodeIfPresent(Bool.self, forKey: .calculateDelays) ?? true
         calculateLevels = try c.decodeIfPresent(Bool.self, forKey: .calculateLevels) ?? true
         fixedLevelDB = try c.decodeIfPresent(Double.self, forKey: .fixedLevelDB) ?? 0
+        directAmbisonics = try c.decodeIfPresent(Bool.self, forKey: .directAmbisonics) ?? false
     }
 }
 

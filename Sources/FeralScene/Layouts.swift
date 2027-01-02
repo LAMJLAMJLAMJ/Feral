@@ -306,6 +306,9 @@ extension ShowState {
             group = SpeakerGroup(number: nextGroupNumber, name: name, renderer: renderer, speakers: members)
         }
         let lfe = zip(placed, speakers).filter { $0.0.slot.lfe }.map(\.1.id)
+        if let group {
+            for k in speakers.indices where lfe.contains(speakers[k].id) { speakers[k].layoutGroup = group.id }
+        }
         return LayoutPlan(speakers: speakers, group: group, lfeSpeakers: lfe.isEmpty ? nil : system.lfeSpeakers + lfe)
     }
 
@@ -374,5 +377,23 @@ extension ShowState {
         let p = listener.point(Polar(azimuth: v.azimuth, elevation: v.elevation, distance: 1000))
         let o = listener.position
         return Position((p.x - o.x) / 1000, (p.y - o.y) / 1000, (p.z - o.z) / 1000)
+    }
+}
+
+extension ShowState {
+    /// What deleting a group with its speakers deletes: its speakers and its layout's LFE speakers,
+    /// those added with it, or (for layouts added before Feral kept that) LFE speakers in no output
+    /// group whose outputs sit among the group's.
+    public func speakersDeletedWith(_ group: SpeakerGroup) -> [UUID] {
+        var ids = group.speakers
+        let outputs = group.speakers.compactMap { speaker($0)?.output }
+        let span = (outputs.min() ?? 0)...(outputs.max() ?? 0)
+        let grouped = Set(show.groups.flatMap(\.speakers))
+        for s in system.speakers where system.lfeSpeakers.contains(s.id) && !ids.contains(s.id) {
+            if s.layoutGroup == group.id || (s.layoutGroup == nil && !outputs.isEmpty && span.contains(s.output) && !grouped.contains(s.id)) {
+                ids.append(s.id)
+            }
+        }
+        return ids
     }
 }

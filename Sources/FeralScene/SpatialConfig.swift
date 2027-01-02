@@ -214,6 +214,8 @@ public struct GroupConfig: Codable, Equatable {
     /// Off: every speaker at fixedLevelDB (and its trim in the group), whatever the source's position.
     public var calculateLevels: Bool = true
     public var fixedLevelDB: Double = 0
+    /// Ambisonic stems decode straight onto the speakers (see SpeakerGroup.directAmbisonics).
+    public var directAmbisonics: Bool = false
 
     public init(name: String, renderer: Renderer, speakers: String, gainDB: Double = 0, weightsDB: [String: Double] = [:],
                 precedenceMS: Double = 10, rolloff: Double = 1, referenceDistance: Double? = nil,
@@ -230,7 +232,7 @@ public struct GroupConfig: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case name, renderer, speakers, gainDB, weightsDB, precedenceMS, rolloff, referenceDistance, distanceOffset,
              reference, dimensions, blur, rolloffDB, neighbours, spread, tightness, panLawDB, panAxis,
-             calculateDelays, calculateLevels, fixedLevelDB
+             calculateDelays, calculateLevels, fixedLevelDB, directAmbisonics
     }
 
     public init(from decoder: Decoder) throws {
@@ -258,6 +260,7 @@ public struct GroupConfig: Codable, Equatable {
         calculateDelays = try c.decodeIfPresent(Bool.self, forKey: .calculateDelays) ?? true
         calculateLevels = try c.decodeIfPresent(Bool.self, forKey: .calculateLevels) ?? true
         fixedLevelDB = try c.decodeIfPresent(Double.self, forKey: .fixedLevelDB) ?? 0
+        directAmbisonics = try c.decodeIfPresent(Bool.self, forKey: .directAmbisonics) ?? false
         panAxis = try c.decodeIfPresent(Position.self, forKey: .panAxis)
     }
 }
@@ -297,6 +300,9 @@ public struct SourceConfig: Codable, Equatable {
     public var early: [EarlyTapConfig]? = nil
     /// A room mic's Early and Late buses (set from the show; not in engine.json).
     public var buses: MicBusesConfig? = nil
+    /// An ambisonic channel: decoded over virtual speakers, which play through its speaker groups,
+    /// instead of playing at its position (set from the show; not in engine.json).
+    public var ambisonic: AmbisonicChannel? = nil
 
     public init(input: Int, name: String? = nil, position: Position, gainDB: Double = 0, mute: Bool = false,
                 width: Double = 0, groups: [String: Double]? = nil, lfeDB: Double? = nil,

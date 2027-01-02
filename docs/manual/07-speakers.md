@@ -23,7 +23,7 @@ An output group is a set of speakers and the algorithm that pans sources over th
 **Group** (or right-click selected speakers) makes a group from them. A group's inspector sets its name, level, **Algorithm** and the algorithm's settings, and ticks its speakers with a trim each. A group with no speakers yet plays nothing, so you can build one up a speaker at a time.
 
 - A speaker can be in **one Delay or Robin Plus group only**, and in any number of others (their feeds add up).
-- **Delete group** removes the group (the speakers stay); **Delete group and its N speakers** removes both. Every source's send to the group goes too, also from snapshots.
+- **Delete group** removes the group (the speakers stay); **Delete group and its N speakers** removes both, and a layout's LFE speaker with them (it sits in the LFE group, not the layout's own group). Every source's send to the group goes too, also from snapshots.
 
 ### Which algorithm
 
@@ -42,10 +42,14 @@ An output group is a set of speakers and the algorithm that pans sources over th
 - **Delay and Robin Plus**: **Precedence** (how long after the natural sound the speakers arrive, typically 5 to 15 ms), **Roll-off** (6 dB per doubling by default), **Distance offset** (automatic leaves the nearest speaker with only the precedence).
 - **VBAP**: **Pan around the listener** or its own reference point, and roll-off.
 - **DBAP**: **Blur** keeps one speaker from taking everything when a source sits on it, and roll-off.
-- **KNN**: **Neighbours (K)**, how many of the nearest speakers may play, and the spread (degrees) over which the others fade out.
+- **KNN**: **Neighbours (K)**, how many of the nearest speakers may play, and the spread (degrees) over which the others fade out. A source right on the listener has no direction, so its K nearest speakers by distance play.
 - **SPCAP**: **Tightness**.
 - **Pan**: **Pan law** (3 dB constant power, 4.5 dB or 6 dB linear).
 - **Dimensions**: every algorithm can be **2D** (only the plan counts and height is ignored) or **3D**. VBAP picks 2D by itself when its speakers are all at about one height.
+
+### Ambisonics
+
+When the show has an ambisonic stem, a group's inspector has an **Ambisonics** section. **Decode straight to these speakers** decodes the stem straight onto the group's own speakers (an energy-preserving decoder) instead of through virtual speakers and the group's algorithm. Use it for an even sphere, such as the **Sphere** layout preset, with at least as many speakers as the stem has channels (16 for 3rd order). Leave it off for any other layout.
 
 ## The LFE group
 

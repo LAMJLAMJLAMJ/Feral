@@ -67,6 +67,17 @@ final class PannerTests: XCTestCase {
         return g
     }
 
+    func testKNNOnTheReferenceStillPlaysOnlyKSpeakers() {
+        var p = params(k: 1, spread: 30)
+        var g = [Float](repeating: 0, count: 8)
+        feral_knn_render(ring, nil, 8, feral_point(x: 0, y: 0, z: 0), &p, &g)
+        XCTAssertEqual(g.filter { $0 > 0 }.count, 1, "one speaker, not all eight")
+        var q = params(k: 2)
+        feral_knn_render(ring, nil, 8, feral_point(x: 0, y: 1e-7, z: 0), &q, &g)
+        XCTAssertEqual(g.filter { $0 > 0 }.count, 2)
+        XCTAssertEqual(g.reduce(0) { $0 + $1 * $1 }, 1, accuracy: 1e-5)
+    }
+
     func testKNNPlaysOnAsFewSpeakersAsItCan() {
         XCTAssertEqual(knn(0, params()), [1, 0, 0, 0, 0, 0, 0, 0], "on a speaker with spread 0, only it plays")
         XCTAssertEqual(knn(10, params(k: 3)), [1, 0, 0, 0, 0, 0, 0, 0], "more neighbours without spread change nothing")

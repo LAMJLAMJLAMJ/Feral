@@ -312,8 +312,8 @@ struct SidebarView: View {
                                 }
                         }
                     case .sources:
-                        // Stereo pairs are sources here, not groups.
-                        let groups = state.show.sourceGroups.filter { !$0.stereo }
+                        // Stereo pairs and multichannel sources are sources here, not groups.
+                        let groups = state.show.sourceGroups.filter { !$0.isMultichannel }
                         if !groups.isEmpty {
                             Section("Groups") {
                                 ForEach(groups) { g in
@@ -331,11 +331,9 @@ struct SidebarView: View {
                             }
                         }
                         Section {
-                            // A stereo pair is one row, on its left side.
+                            // A stereo pair is one row, on its left side; a multichannel source on its first channel.
                             ForEach(state.show.sources.filter { !isRightOfPair($0.id, state) }) { s in
-                                let pair = model.stereoPair(of: s.id)
-                                SourceRow(source: s, owner: model.status?.owner(of: s.id) ?? .cues, meters: meters,
-                                          pair: pair.map { (group: $0.group, right: $0.right) })
+                                sourceRow(s, state)
                                     .tag(Selection.source(s.id))
                                     .contextMenu { sourceMenu(s, state) }
                             }
@@ -363,7 +361,7 @@ struct SidebarView: View {
                                         }
                                         Divider()
                                         Button("Delete group…", role: .destructive) { deletingGroup = g }
-                                        Button("Delete group and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")…", role: .destructive) {
+                                        Button(Self.deleteWithSpeakersTitle(g, state), role: .destructive) {
                                             deletingGroupAndSpeakers = g
                                         }
                                         .disabled(g.speakers.isEmpty)
@@ -464,11 +462,12 @@ struct SidebarView: View {
                             titleVisibility: .visible) {
             Button("Delete group and speakers", role: .destructive) {
                 if let g = deletingGroupAndSpeakers {
+                    let speakers = model.state?.speakersDeletedWith(g) ?? g.speakers
                     model.apply(.removeGroup(id: g.id))
-                    model.deleteSpeakers(g.speakers)
+                    model.deleteSpeakers(speakers)
                     multiple = []
                     if selection == .speakerGroup(g.id) { selection = nil }
-                    if case .speaker(let id) = selection, g.speakers.contains(id) { selection = nil }
+                    if case .speaker(let id) = selection, speakers.contains(id) { selection = nil }
                 }
                 deletingGroupAndSpeakers = nil
             }
@@ -478,9 +477,17 @@ struct SidebarView: View {
         }
     }
 
+    /// "Delete group and its 6 speakers…", counting a layout's LFE.
+    private static func deleteWithSpeakersTitle(_ g: SpeakerGroup, _ state: ShowState) -> String {
+        let n = state.speakersDeletedWith(g).count
+        return "Delete group and its \(n) speaker\(n == 1 ? "" : "s")…"
+    }
+
     private var groupAndSpeakersTitle: String {
         guard let g = deletingGroupAndSpeakers else { return "Delete the group and its speakers?" }
-        return "Delete \(g.name) and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")?"
+        let n = model.state?.speakersDeletedWith(g).count ?? g.speakers.count
+        let lfe = n - g.speakers.count
+        return "Delete \(g.name) and its \(n) speaker\(n == 1 ? "" : "s")\(lfe > 0 ? " (with its LFE)" : "")?"
     }
 
     /// Says which of the group's speakers also play in other groups (they leave those too).
@@ -512,7 +519,22 @@ struct SidebarView: View {
     }
 
     private func isRightOfPair(_ id: UUID, _ state: ShowState) -> Bool {
-        state.show.sourceGroups.contains { $0.stereo && $0.sources.count >= 2 && $0.sources[1] == id && state.source($0.sources[0]) != nil }
+        if let m = state.stem(of: id), m.index > 0, let first = m.group.sources.first, state.source(first) != nil { return true }
+        return state.show.sourceGroups.contains { $0.stereo && $0.sources.count >= 2 && $0.sources[1] == id && state.source($0.sources[0]) != nil }
+    }
+
+    /// A source's row in the list: a stereo pair's or a multichannel source's on its first channel.
+    private func sourceRow(_ s: Source, _ state: ShowState) -> SourceRow {
+        let owner: PositionOwner = model.status?.owner(of: s.id) ?? .cues
+        var pair: (group: SourceGroup, right: Source)? = nil
+        if let p = model.stereoPair(of: s.id) { pair = (group: p.group, right: p.right) }
+        return SourceRow(source: s, owner: owner, meters: meters, pair: pair, stem: stemRow(s.id, state))
+    }
+
+    /// For a multichannel source's row (on its first channel): its group and every channel.
+    private func stemRow(_ id: UUID, _ state: ShowState) -> (group: SourceGroup, stem: Stem, channels: [Source])? {
+        guard let m = state.stem(of: id), m.index == 0 else { return nil }
+        return (m.group, m.stem, m.group.sources.compactMap { state.source($0) })
     }
 
     /// The selected sources, in the show's order.
@@ -605,6 +627,16 @@ struct SidebarView: View {
                     .controlSize(.small)
                     .keyboardShortcut("n", modifiers: [.command, .option])
                     .help("Add a stereo source: left and right on two free Feral inputs, paired, 30° apart (⌥⌘N)")
+                    Menu {
+                        StemMenuItems { stem in if let id = model.addStem(stem) { selection = .source(id) } }
+                    } label: {
+                        Label("Multichannel", systemImage: "circle.grid.cross")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+                    .controlSize(.small)
+                    .help("Add a multichannel source (a 5.1 or 7.1.4 bed, or an ambisonic stem) on consecutive free Feral inputs, one source per channel, handled as one")
                     Button {
                         let members = selectedSources(state).map(\.id)
                         multiple = []
@@ -694,14 +726,14 @@ struct SidebarView: View {
         }
         Button(many ? "Snap \(targets.count) sources to nearest speakers" : "Snap to nearest speaker") { model.snapToNearestSpeakers(ids) }
         Menu(many ? "Groups (\(targets.count) sources)" : "Groups") {
-            // Stereo pairs keep their two sides; they are changed from the pair's inspector.
-            ForEach(state.show.sourceGroups.filter { !$0.stereo }) { g in
+            // Stereo pairs and multichannel sources keep their channels; they are changed from their inspector.
+            ForEach(state.show.sourceGroups.filter { !$0.isMultichannel }) { g in
                 let all = ids.allSatisfy { g.sources.contains($0) }
                 Button { model.setMembers(ids, of: g, !all) } label: {
                     if all { Label(g.label, systemImage: "checkmark") } else { Text(g.label) }
                 }
             }
-            if state.show.sourceGroups.contains(where: { !$0.stereo }) { Divider() }
+            if state.show.sourceGroups.contains(where: { !$0.isMultichannel }) { Divider() }
             Button(many ? "New group with these \(targets.count) sources" : "New group with this source") {
                 multiple = []
                 if let id = model.addSourceGroup(with: ids) { selection = .sourceGroup(id) }
@@ -839,11 +871,20 @@ struct SnapshotRow: View {
 }
 
 struct SourceRow: View {
+    /// "1–6" for a run of inputs, else "1,3,5".
+    static func inputList(_ inputs: [Int]) -> String {
+        guard let first = inputs.first, let last = inputs.last else { return "" }
+        let run = inputs.count > 1 && zip(inputs, inputs.dropFirst()).allSatisfy { $1 == $0 + 1 }
+        return run ? "\(first)–\(last)" : inputs.map(String.init).joined(separator: ",")
+    }
+
     let source: Source
     let owner: PositionOwner
     @ObservedObject var meters: MeterStore
     /// For a stereo pair's row: the pair and its right side.
     var pair: (group: SourceGroup, right: Source)? = nil
+    /// For a multichannel source's row: its group, format and channels.
+    var stem: (group: SourceGroup, stem: Stem, channels: [Source])? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -854,9 +895,11 @@ struct SourceRow: View {
             }
             .frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 1) {
-                Text(pair?.group.name ?? source.name ?? "Source \(source.number)").lineLimit(1)
+                Text(stem?.group.name ?? pair?.group.name ?? source.name ?? "Source \(source.number)").lineLimit(1)
                 HStack(spacing: 4) {
-                    if let pair {
+                    if let stem {
+                        Text("\(stem.stem.shortTitle) · in \(Self.inputList(stem.channels.map(\.input)))")
+                    } else if let pair {
                         Text("stereo · in \(source.input)·\(pair.right.input)")
                         if !pair.group.linked { Text("· unpaired") }
                     } else {
@@ -868,7 +911,15 @@ struct SourceRow: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            if let pair {
+            if let stem {
+                // One thin bar per channel.
+                VStack(spacing: 1) {
+                    ForEach(stem.channels.prefix(16)) { c in
+                        MeterBar(channel: meters.input(c.input), vertical: false, clear: { meters.clearClip(input: c.input) })
+                            .frame(width: 70, height: max(1, min(4, 16 / CGFloat(max(stem.channels.count, 1)))))
+                    }
+                }
+            } else if let pair {
                 VStack(spacing: 2) {
                     MeterBar(channel: meters.input(source.input), vertical: false, clear: { meters.clearClip(input: source.input) }).frame(width: 70, height: 4)
                     MeterBar(channel: meters.input(pair.right.input), vertical: false, clear: { meters.clearClip(input: pair.right.input) }).frame(width: 70, height: 4)

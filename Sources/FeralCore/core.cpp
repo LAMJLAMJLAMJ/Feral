@@ -318,8 +318,14 @@ struct InputRuntime {
     float ez1[FERAL_BUS_EQ_BANDS] = {}, ez2[FERAL_BUS_EQ_BANDS] = {};
     float lz1[FERAL_BUS_EQ_BANDS] = {}, lz2[FERAL_BUS_EQ_BANDS] = {};
     float earlyGain = 1, lateGain = 1;
+    // A dual-band input's crossover sections now, their state and the band gains now.
+    feral_biquad dual[FERAL_DUAL_SECTIONS];
+    float dz1[FERAL_DUAL_SECTIONS] = {}, dz2[FERAL_DUAL_SECTIONS] = {};
+    float dualLow = 1, dualHigh = 1;
+    bool dualOn = false;
 
     InputRuntime() {
+        for (auto &b : dual) b = {1, 0, 0, 0, 0};
         for (auto &b : earlyEQ) b = {1, 0, 0, 0, 0};
         for (auto &b : lateEQ) b = {1, 0, 0, 0, 0};
         for (auto &b : key) b = {1, 0, 0, 0, 0};
@@ -438,8 +444,8 @@ struct feral_core {
     std::atomic<bool> inBlock{false};         // set while renderBlock runs
     std::atomic<uint64_t> blocksDone{0};      // renderBlock calls finished
     const float *rawInputs[FERAL_MAX_CHANNELS] = {};
-    // A linked pair's bands while its multiband compressor runs: [side][band], one block each.
-    std::vector<float> bandScratch = std::vector<float>(static_cast<size_t>(2 * FERAL_COMP_BANDS) * FERAL_MAX_FRAMES);
+    // Linked inputs' bands while their multiband compressors run: [member][band], one block each.
+    std::vector<float> bandScratch = std::vector<float>(static_cast<size_t>(FERAL_LINK_MAX * FERAL_COMP_BANDS) * FERAL_MAX_FRAMES);
     float *lineMemory = nullptr;
     uint32_t lineMask = 0;
     uint32_t writeIndex = 0;   // where the next block goes in every delay line
@@ -624,6 +630,10 @@ feral_input_params feral_input_defaults(void) {
     p.late_gain = 1;
     for (auto &b : p.early_eq) b = kFlat;
     for (auto &b : p.late_eq) b = kFlat;
+    p.dual_band = 0;
+    p.dual_low = 1;
+    p.dual_high = 1;
+    for (auto &b : p.dual_split) b = kFlat;
     return p;
 }
 
@@ -1441,6 +1451,24 @@ float compress(float *y, const float *detector, float &envelope, float threshold
     return deepest;
 }
 
+/// The inputs linked with `in` (by feral_input_params.link, a ring: a stereo pair links each side to
+/// the other; a multichannel stem links each channel to the next and the last back to the first),
+/// `in` first, in link order, up to FERAL_LINK_MAX. Only busy inputs not yet `taken` join.
+int linkRing(const RenderState *next, int in, int lines, const bool *busy, const bool *taken, int *members) {
+    int count = 0;
+    int at = in;
+    while (count < FERAL_LINK_MAX) {
+        members[count++] = at;
+        const int link = next && at < next->inputs ? next->inputParams[at].link : -1;
+        if (link < 0 || link >= lines || !busy[link] || taken[link]) break;
+        bool seen = false;
+        for (int k = 0; k < count; ++k) seen = seen || members[k] == link;
+        if (seen) break;
+        at = link;
+    }
+    return count;
+}
+
 /// Gates or expands y in place by its key (key: the key-filtered level, the louder side's for a
 /// linked pair). The key's level follows peaks at once and falls over about 10 ms (kGateFall per
 /// sample), so a low note does not open and close the gate within its own cycle. Returns the lowest gain.
@@ -1504,7 +1532,7 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         hasEQ[in] = eq;
         busy[in] = raw[in] && (eq || delayed || p.trim != 1 || r.trim != 1 || p.comp_threshold > 0 || p.multiband ||
                                r.split || p.comp_makeup != 1 || r.makeup != 1 || p.gate_open > 0 || r.gateGain != 1 ||
-                               p.buses != 0);
+                               p.buses != 0 || p.dual_band != 0 || r.dualOn);
         core->lateSources[in] = nullptr;
         if (!busy[in]) {
             core->inputSources[in] = raw[in];
@@ -1525,38 +1553,47 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         core->inputSources[in] = y;
     }
 
-    // Gates, after trim and before the EQ. A linked pair's keys hear the louder side, so both open
-    // and close together. A gate turned off lets its gain rise back to unity at its attack rate.
+    // Gates, after trim and before the EQ. Linked inputs (a stereo pair, or every channel of a
+    // multichannel stem: a ring of links) share one key, the loudest member's, so they open and close
+    // together. A gate turned off lets its gain rise back to unity at its attack rate.
     {
         const float fall = static_cast<float>(std::exp(-1.0 / (0.010 * core->sampleRate)));
         bool gated[FERAL_MAX_CHANNELS] = {};
-        float keys[2][FERAL_MAX_FRAMES];
+        float shared[FERAL_MAX_FRAMES];
+        float own[FERAL_MAX_FRAMES];
+        int members[FERAL_LINK_MAX];
+        const feral_input_params *qs[FERAL_LINK_MAX];
         for (int in = 0; in < lines; ++in) {
             if (!busy[in] || gated[in]) continue;
-            const feral_input_params &p = next && in < next->inputs ? next->inputParams[in] : kNone;
-            int pair[2] = {in, -1};
-            int count = 1;
-            if (p.link > in && p.link < lines && busy[p.link]) { pair[1] = p.link; count = 2; }
-            const feral_input_params *qs[2];
+            const int count = linkRing(next, in, lines, busy, gated, members);
             bool any = false;
             for (int k = 0; k < count; ++k) {
-                gated[pair[k]] = true;
-                qs[k] = next && pair[k] < next->inputs ? &next->inputParams[pair[k]] : &kNone;
-                InputRuntime &r = core->inputRuntime[pair[k]];
+                gated[members[k]] = true;
+                qs[k] = next && members[k] < next->inputs ? &next->inputParams[members[k]] : &kNone;
+                InputRuntime &r = core->inputRuntime[members[k]];
                 any = any || qs[k]->gate_open > 0 || r.gateGain != 1;
             }
             if (!any) continue;
-            for (int k = 0; k < count; ++k) {
-                InputRuntime &r = core->inputRuntime[pair[k]];
-                const float *y = core->inputScratch + static_cast<size_t>(pair[k]) * FERAL_MAX_FRAMES;
-                std::copy(y, y + frames, keys[k]);
-                runEQ(r.key, r.kz1, r.kz2, qs[k]->gate_key, FERAL_GATE_KEY_SECTIONS, keys[k], frames);
-                for (int n = 0; n < frames; ++n) keys[k][n] = std::fabs(keys[k][n]);
+            // Each member's key runs through its own key filter; a ring's key is the loudest of them.
+            auto key = [&](int k, float *out) {
+                InputRuntime &r = core->inputRuntime[members[k]];
+                const float *y = core->inputScratch + static_cast<size_t>(members[k]) * FERAL_MAX_FRAMES;
+                std::copy(y, y + frames, out);
+                runEQ(r.key, r.kz1, r.kz2, qs[k]->gate_key, FERAL_GATE_KEY_SECTIONS, out, frames);
+                for (int n = 0; n < frames; ++n) out[n] = std::fabs(out[n]);
+            };
+            if (count > 1) {
+                key(0, shared);
+                for (int k = 1; k < count; ++k) {
+                    key(k, own);
+                    for (int n = 0; n < frames; ++n) shared[n] = std::max(shared[n], own[n]);
+                }
+            } else {
+                key(0, shared);
             }
-            if (count == 2) for (int n = 0; n < frames; ++n) keys[0][n] = keys[1][n] = std::max(keys[0][n], keys[1][n]);
             for (int k = 0; k < count; ++k) {
-                InputRuntime &r = core->inputRuntime[pair[k]];
-                float *y = core->inputScratch + static_cast<size_t>(pair[k]) * FERAL_MAX_FRAMES;
+                InputRuntime &r = core->inputRuntime[members[k]];
+                float *y = core->inputScratch + static_cast<size_t>(members[k]) * FERAL_MAX_FRAMES;
                 feral_input_params q = *qs[k];
                 if (q.gate_open <= 0) {
                     // Off: open fully at the attack rate it had (or at once).
@@ -1567,10 +1604,10 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
                     r.gateOpen = true;
                     r.gateHold = 0;
                 }
-                const float deepest = gate(y, keys[k], r, q, fall, frames);
+                const float deepest = gate(y, shared, r, q, fall, frames);
                 if (deepest < 1) {
                     const float db = deepest > 0 ? -20.0f * std::log10(deepest) : 120.0f;
-                    auto &meter = core->gateReduction[pair[k]];
+                    auto &meter = core->gateReduction[members[k]];
                     if (db > meter.load(std::memory_order_relaxed)) meter.store(db, std::memory_order_relaxed);
                 }
             }
@@ -1585,32 +1622,32 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         runEQ(r.eq, r.z1, r.z2, p.eq, FERAL_INPUT_EQ_BANDS, core->inputScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES, frames);
     }
 
-    // Compressors, after every EQ. A linked pair runs together, when its first input comes up: both
-    // followers hear the louder side, so both sides duck alike and the image stays put (band by band
-    // when multiband).
+    // Compressors, after every EQ. Linked inputs (a stereo pair, or a multichannel stem's ring) run
+    // together, when their first input comes up: every follower hears the loudest member, so they
+    // all duck alike and the image stays put (band by band when multiband).
     bool done[FERAL_MAX_CHANNELS] = {};
-    float *ys[2];
-    int ins[2];
+    float *ys[FERAL_LINK_MAX];
+    int ins[FERAL_LINK_MAX];
+    const feral_input_params *qs[FERAL_LINK_MAX];
+    bool multiband[FERAL_LINK_MAX];
+    float deepestAll[FERAL_LINK_MAX];
+    float detector[FERAL_MAX_FRAMES];
     for (int in = 0; in < lines; ++in) {
         if (!busy[in] || done[in]) continue;
-        const feral_input_params &p = next && in < next->inputs ? next->inputParams[in] : kNone;
-        int count = 1;
-        ins[0] = in;
-        ys[0] = core->inputScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES;
-        if (p.link > in && p.link < lines && busy[p.link]) {
-            ins[1] = p.link;
-            ys[1] = core->inputScratch + static_cast<size_t>(p.link) * FERAL_MAX_FRAMES;
-            count = 2;
-        }
-        const feral_input_params *qs[2];
+        const int count = linkRing(next, in, lines, busy, done, ins);
         for (int k = 0; k < count; ++k) {
             done[ins[k]] = true;
+            ys[k] = core->inputScratch + static_cast<size_t>(ins[k]) * FERAL_MAX_FRAMES;
             qs[k] = next && ins[k] < next->inputs ? &next->inputParams[ins[k]] : &kNone;
+            deepestAll[k] = 1;
         }
-        float detector[FERAL_MAX_FRAMES];
-        auto detect = [&](float *const *xs) -> const float * {
+        // The loudest member, sample by sample, of the members that are all (or all not) multiband.
+        auto detect = [&](float *const *xs, bool wantMultiband) -> const float * {
             if (count == 1) return nullptr;
-            for (int n = 0; n < frames; ++n) detector[n] = std::max(std::fabs(xs[0][n]), std::fabs(xs[1][n]));
+            for (int k = 0; k < count; ++k) if (multiband[k] != wantMultiband) return nullptr;
+            for (int n = 0; n < frames; ++n) detector[n] = std::fabs(xs[0][n]);
+            for (int k = 1; k < count; ++k)
+                for (int n = 0; n < frames; ++n) detector[n] = std::max(detector[n], std::fabs(xs[k][n]));
             return detector;
         };
         auto note = [&](std::atomic<float> &meter, float deepest) {
@@ -1619,10 +1656,8 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
             if (db > meter.load(std::memory_order_relaxed)) meter.store(db, std::memory_order_relaxed);
         };
 
-        // Multiband: split each side into bands, compress each band (a pair's bands hear the louder
-        // side's same band), apply the band gains and add the bands back up.
-        float deepestAll[2] = {1, 1};
-        bool multiband[2];
+        // Multiband: split each member into bands, compress each band (linked members' bands hear
+        // the loudest member's same band), apply the band gains and add the bands back up.
         for (int k = 0; k < count; ++k) {
             InputRuntime &r = core->inputRuntime[ins[k]];
             multiband[k] = qs[k]->multiband != 0;
@@ -1653,10 +1688,10 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
             runEQ(r.crossover + 7, r.xz1 + 7, r.xz2 + 7, t + 7, 2, band[2], frames);
         }
         for (int b = 0; b < FERAL_COMP_BANDS; ++b) {
-            float *bs[2];
+            float *bs[FERAL_LINK_MAX];
             for (int k = 0; k < count; ++k)
                 bs[k] = core->bandScratch.data() + static_cast<size_t>(k * FERAL_COMP_BANDS + b) * FERAL_MAX_FRAMES;
-            const float *d = count == 2 && multiband[0] && multiband[1] ? detect(bs) : nullptr;
+            const float *d = detect(bs, true);
             for (int k = 0; k < count; ++k) {
                 if (!multiband[k]) continue;
                 InputRuntime &r = core->inputRuntime[ins[k]];
@@ -1680,7 +1715,7 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         }
 
         // Single band.
-        const float *d = count == 2 && !multiband[0] && !multiband[1] ? detect(ys) : nullptr;
+        const float *d = detect(ys, false);
         for (int k = 0; k < count; ++k) {
             const int i = ins[k];
             const feral_input_params &q = *qs[k];
@@ -1709,6 +1744,29 @@ void processInputs(feral_core *core, const RenderState *next, const float *const
         if (p.buses == 0) {
             core->lateSources[in] = y;
             if (r.earlyGain != 1 || r.lateGain != 1) r.earlyGain = r.lateGain = 1;
+            if (p.dual_band != 0) {
+                // The room sends keep the whole signal; the taps get the two bands' weights.
+                float *late = core->lateScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES;
+                std::copy(y, y + frames, late);
+                core->lateSources[in] = late;
+                if (!r.dualOn) {
+                    // Starting: the new crossover at once (from silence), the gains from where they are.
+                    r.dualOn = true;
+                    std::copy(p.dual_split, p.dual_split + FERAL_DUAL_SECTIONS, r.dual);
+                    std::fill(r.dz1, r.dz1 + FERAL_DUAL_SECTIONS, 0.0f);
+                    std::fill(r.dz2, r.dz2 + FERAL_DUAL_SECTIONS, 0.0f);
+                    r.dualLow = r.dualHigh = 1;
+                }
+                float high[FERAL_MAX_FRAMES];
+                std::copy(y, y + frames, high);
+                runEQ(r.dual, r.dz1, r.dz2, p.dual_split, 2, y, frames);
+                runEQ(r.dual + 2, r.dz1 + 2, r.dz2 + 2, p.dual_split + 2, 2, high, frames);
+                rampGain(y, r.dualLow, p.dual_low, frames);
+                rampGain(high, r.dualHigh, p.dual_high, frames);
+                for (int n = 0; n < frames; ++n) y[n] += high[n];
+            } else {
+                r.dualOn = false;
+            }
             continue;
         }
         float *late = core->lateScratch + static_cast<size_t>(in) * FERAL_MAX_FRAMES;
@@ -2091,7 +2149,10 @@ void renderMonitor(feral_core *core, float *const *outputs, int rendered, int fr
         if (left) std::fill(left, left + frames, 0.0f);
         if (right) std::fill(right, right + frames, 0.0f);
         for (int in = 0; in < lines; ++in) {
-            const float *x = core->inputSources[in];
+            // A dual-band input is heard from before its split (the room sends' copy), so its low
+            // band isn't turned down.
+            const float *x = core->inputRuntime[in].dualOn && core->lateSources[in] ? core->lateSources[in]
+                                                                                   : core->inputSources[in];
             if (!x) continue;
             const float gl = core->pflLeft[in].load(std::memory_order_relaxed) * m->gain;
             const float gr = core->pflRight[in].load(std::memory_order_relaxed) * m->gain;

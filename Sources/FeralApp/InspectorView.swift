@@ -61,6 +61,8 @@ struct InspectorView: View {
             if let g = state.sourceGroup(id) {
                 if g.stereo, let left = state.stereoPair(g)?.left {
                     SourceInspector(model: model, meters: meters, state: state, source: left, selection: $selection)
+                } else if g.stem != nil, let first = g.sources.first.flatMap({ state.source($0) }) {
+                    SourceInspector(model: model, meters: meters, state: state, source: first, selection: $selection)
                 } else {
                     SourceGroupInspector(model: model, state: state, group: g, selection: $selection)
                 }
@@ -257,6 +259,9 @@ struct SourceInspector: View {
                     Text(source.name ?? "").foregroundStyle(.secondary)
                 }
             }
+            if let m = model.stem(of: source.id) {
+                StemSection(model: model, state: state, group: m.group, stem: m.stem, current: source.id, selection: $selection)
+            }
             Section("Name and position") {
                 TextField("Name", text: $name)
                     .onSubmit {
@@ -264,15 +269,24 @@ struct SourceInspector: View {
                         s.name = name.isEmpty ? nil : name
                         model.apply(.setSource(source: s))
                     }
-                NumberField(title: "x (m)", value: source.position.x) { v in move(x: v) }
-                NumberField(title: "y (m)", value: source.position.y) { v in move(y: v) }
-                NumberField(title: "z (m)", value: source.position.z) { v in move(z: v) }
-                PolarControls(listener: state.system.listener, position: source.position) { p in
-                    model.drag(source.id, from: source.position, to: p, partners: model.dragPartners(of: source.id))
+                if let bed = model.stem(of: source.id)?.group, bed.linked, let c = state.stemCentre(bed) {
+                    // A bed that moves together: these place its centre, the channels keep their places round it.
+                    NumberField(title: "Centre x (m)", value: c.x) { v in model.moveStem(bed, to: Position(v, c.y, c.z)) }
+                    NumberField(title: "Centre y (m)", value: c.y) { v in model.moveStem(bed, to: Position(c.x, v, c.z)) }
+                    NumberField(title: "Centre z (m)", value: c.z) { v in model.moveStem(bed, to: Position(c.x, c.y, v)) }
+                    Text("Moves the whole bed. Turn off Move together to place this channel on its own.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    NumberField(title: "x (m)", value: source.position.x) { v in move(x: v) }
+                    NumberField(title: "y (m)", value: source.position.y) { v in move(y: v) }
+                    NumberField(title: "z (m)", value: source.position.z) { v in move(z: v) }
+                    PolarControls(listener: state.system.listener, position: source.position) { p in
+                        model.drag(source.id, from: source.position, to: p, partners: model.dragPartners(of: source.id))
+                    }
                 }
                 Button("Snap to nearest speaker") { model.snapToNearestSpeakers([source.id]) }
                     .help("Moves the source onto the nearest speaker of the groups it sends to (a stereo pair: each side)")
-                let groups = state.sourceGroups(of: source.id).filter { !$0.stereo }
+                let groups = state.sourceGroups(of: source.id).filter { !$0.isMultichannel }
                 if !groups.isEmpty {
                     LabeledContent("Groups") {
                         Text(groups.map(\.label).joined(separator: ", ")).foregroundStyle(.secondary)
@@ -345,7 +359,10 @@ struct SourceInspector: View {
                 Text("EQ")
             } footer: {
                 if state.stereoPartner(of: source.id) != nil {
-                    Text("A stereo pair's level, mute, gate, EQ and compressor are always the same on both sides.")
+                    Text("A stereo pair's level, mute, gate, EQ, compressor and sends are always the same on both sides.")
+                } else if state.stem(of: source.id) != nil {
+                    Text(state.isStemLFE(source.id) ? "The LFE channel keeps its own EQ; its level and mute are the whole source's."
+                         : "A multichannel source's level, mute, gate, EQ and compressor are always the same on every channel.")
                 }
             }
             Section("Compressor") {
@@ -661,6 +678,7 @@ struct DeleteSourceConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         content.confirmationDialog(
             source.flatMap { model.stereoPair(of: $0.id) }.map { "Delete stereo source \($0.group.name) (both sides)?" }
+                ?? source.flatMap { model.stem(of: $0.id) }.map { "Delete \($0.stem.shortTitle) source \($0.group.name) (all \($0.group.sources.count) channels)?" }
                 ?? "Delete source \(source?.label ?? "")?",
             isPresented: Binding(get: { source != nil }, set: { if !$0 { source = nil } }),
             titleVisibility: .visible
@@ -881,7 +899,7 @@ struct StereoSection: View {
         } header: {
             Text("Stereo")
         } footer: {
-            Text(group.linked ? "Level, trim, delay, gate, EQ and compressor are always the same on both sides. The name, Feral input and position below are this side's."
+            Text(group.linked ? "Level, trim, delay, gate, EQ, compressor and sends are always the same on both sides. The name, Feral input and position below are this side's."
                  : "Unpaired: drag or edit each side's position on its own. Pair again to move them together from where they are.")
                 .font(.caption).foregroundStyle(.secondary)
         }
