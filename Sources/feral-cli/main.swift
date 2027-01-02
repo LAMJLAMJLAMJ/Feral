@@ -12,7 +12,8 @@
 //   feral-cli show import OUT.feralshow [--config PATH]   make a show from engine.json's layout keys
 //   feral-cli show info [PATH.feralshow]            what a show holds
 //   feral-cli status | go [CUE] | recall SNAPSHOT [--fade S] | move SOURCE X Y [Z] | store NAME [--fade S]
-//             | cue NUMBER SNAPSHOT [--fade S] [--name N] [--follow] | stop | save     the running engine
+//             | cue NUMBER SNAPSHOT [--fade S] [--name N] [--follow] | stop | save [--as PATH]
+//             | open PATH [--discard]                  the running engine
 //   feral-cli trigger list|add|remove | admbox | release SOURCE...      the trigger map, ADM box, owners
 //   feral-cli osc ADDRESS [ARGS] | osc-watch [--adm]                     OSC to and from the engine
 //   feral-cli midi program N | note N | cc N V | msc go [CUE] | mtc [TIME] | list     MIDI to the engine
@@ -56,6 +57,8 @@ var startTime: String?
 var scopeSources: [String]?
 var scopeFields: [String]?
 var scopeRooms: [String]?
+var saveAsPath: String?
+var discard = false
 var files: [String] = []
 while !args.isEmpty {
     let arg = args.removeFirst()
@@ -71,6 +74,8 @@ while !args.isEmpty {
         fade = n
     case "--name": cueName = value()
     case "--follow": follow = true
+    case "--as": saveAsPath = value()
+    case "--discard": discard = true
     case "--host": host = value()
     case "--osc-port":
         guard let n = Int(value()) else { fail("--osc-port needs a number") }
@@ -334,7 +339,7 @@ case "motion":
     fail("talking to the engine needs macOS")
     #endif
 
-case "status", "go", "recall", "move", "store", "cue", "stop", "save", "trigger", "admbox", "release", "meters", "monitor", "device", "patch":
+case "status", "go", "recall", "move", "store", "cue", "stop", "save", "open", "trigger", "admbox", "release", "meters", "monitor", "device", "patch":
     #if canImport(Network)
     runEngineCommand(command, files)
     #else
@@ -367,6 +372,8 @@ default:
     feral-cli cue NUMBER SNAPSHOT [--fade S] [--name N] [--follow]   add a cue (or change cue NUMBER)
     feral-cli stop                                    stop every running fade where it is
     feral-cli save                                    save the show (and empty its journal)
+    feral-cli save --as PATH.feralshow                save the show as a new show file and play that one
+    feral-cli open PATH.feralshow [--discard]         open another show (--discard drops unsaved changes)
     feral-cli release SOURCE...                       hand sources' positions back to cues from QLab/OSC
     feral-cli meters [all] [--seconds S]              input and output levels (loudest over S seconds, default 2);
                                                       all: every channel, not only the ones the show uses

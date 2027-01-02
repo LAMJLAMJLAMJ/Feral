@@ -31,6 +31,9 @@ struct FeralApp: App {
             CommandMenu("Audio") {
                 AudioMenu(model: model)
             }
+            CommandGroup(replacing: .saveItem) {
+                ShowFileCommands(model: model)
+            }
         }
         Window("Control monitor", id: "monitor") {
             MonitorView(model: model, monitor: model.monitor)
@@ -172,8 +175,7 @@ struct ContentView: View {
                 }
                 .help("The OSC and MIDI the engine hears, and test messages to send it (⌥⌘M)")
                 Button { model.save() } label: { Label("Save", systemImage: "square.and.arrow.down") }
-                    .keyboardShortcut("s", modifiers: .command)
-                    .help("Save the show (⌘S)")
+                    .help("Save the show (⌘S; File > Save Show As… saves it as a new show file)")
                     .disabled(model.state == nil)
                 Toggle(isOn: $showInspector) { Label("Inspector", systemImage: "sidebar.right") }
                     .help("Show the inspector")

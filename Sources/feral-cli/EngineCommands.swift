@@ -84,6 +84,13 @@ final class EngineSession {
     func close() { client.stop() }
 }
 
+/// A path from the command line, made absolute from the current folder (~ kept for the engine to expand).
+func absolutePath(_ path: String) -> String {
+    if path.hasPrefix("/") || path.hasPrefix("~") { return path }
+    return URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+        .standardizedFileURL.path
+}
+
 func isStatus(_ e: Event) -> Bool {
     if case .status = e { return true }
     return false
@@ -210,8 +217,24 @@ func runEngineCommand(_ command: String, _ args: [String]) {
         print("stopped every fade")
 
     case "save":
-        session.send(.save, until: isStatus)
-        print("saved \(session.status?.showPath ?? "the show")")
+        if let path = saveAsPath.map(absolutePath) {
+            session.send(.saveAs(path: path), until: isStatus)
+            print("saved as \(path); the engine plays it from now on")
+        } else {
+            session.send(.save, until: isStatus)
+            print("saved \(session.status?.showPath ?? "the show")")
+        }
+
+    case "open":
+        guard args.count == 1 else { fail("open needs one show: feral-cli open ~/Shows/Venue.feralshow [--discard]") }
+        if !discard, let n = session.status?.unsaved, n > 0 {
+            fail("the show has \(n) unsaved change(s): feral-cli save first, or add --discard to drop them")
+        }
+        session.send(.openShow(path: absolutePath(args[0]), discardChanges: discard)) { e in
+            if case .state = e { return true }
+            return false
+        }
+        print("opened \(session.state.show.name): \(session.status?.showPath ?? args[0])")
 
     case "trigger":
         var control = state.show.control

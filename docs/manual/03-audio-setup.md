@@ -49,10 +49,10 @@ Terminal: `feral-cli patch` shows the patch; `feral-cli patch in 1-2 33` patches
 | `renderThreads` | performance cores minus one | Extra render threads; the log says how many run |
 | `roomMicMaxSendDB` | 0 | The highest reverb send a room mic can have |
 
-## Switching shows
+## Opening and saving shows
 
-Set `"show"` in engine.json to another `.feralshow` and reload. The old show's unsaved changes stay in its journal and come back when you open it again. (New, Open and Save As in the app are not there yet.)
+Use the **File** menu: **Open Show…** (⌘O), **Save Show** (⌘S) and **Save Show As…** (⇧⌘S). See [Show files](04-main-window.md#show-files-open-save-and-save-as). Whichever show you open or save as is written into engine.json's `show` key, so the engine opens it again after a restart.
 
-## Saving
+You can still switch shows by hand: set `"show"` in engine.json to another `.feralshow` and reload. The old show's unsaved changes stay in its journal and come back when you open it again.
 
-**Save** in the toolbar, or ⌘S. The title bar shows how many changes are unsaved. Unsaved changes survive a crash anyway, because the journal is replayed when the engine restarts.
+The patch, the sound card and the other engine.json settings belong to this Mac, not to the show, so opening a show keeps them.
