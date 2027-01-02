@@ -269,11 +269,20 @@ struct SourceInspector: View {
                         s.name = name.isEmpty ? nil : name
                         model.apply(.setSource(source: s))
                     }
-                NumberField(title: "x (m)", value: source.position.x) { v in move(x: v) }
-                NumberField(title: "y (m)", value: source.position.y) { v in move(y: v) }
-                NumberField(title: "z (m)", value: source.position.z) { v in move(z: v) }
-                PolarControls(listener: state.system.listener, position: source.position) { p in
-                    model.drag(source.id, from: source.position, to: p, partners: model.dragPartners(of: source.id))
+                if let bed = model.stem(of: source.id)?.group, bed.linked, let c = state.stemCentre(bed) {
+                    // A bed that moves together: these place its centre, the channels keep their places round it.
+                    NumberField(title: "Centre x (m)", value: c.x) { v in model.moveStem(bed, to: Position(v, c.y, c.z)) }
+                    NumberField(title: "Centre y (m)", value: c.y) { v in model.moveStem(bed, to: Position(c.x, v, c.z)) }
+                    NumberField(title: "Centre z (m)", value: c.z) { v in model.moveStem(bed, to: Position(c.x, c.y, v)) }
+                    Text("Moves the whole bed. Turn off Move together to place this channel on its own.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    NumberField(title: "x (m)", value: source.position.x) { v in move(x: v) }
+                    NumberField(title: "y (m)", value: source.position.y) { v in move(y: v) }
+                    NumberField(title: "z (m)", value: source.position.z) { v in move(z: v) }
+                    PolarControls(listener: state.system.listener, position: source.position) { p in
+                        model.drag(source.id, from: source.position, to: p, partners: model.dragPartners(of: source.id))
+                    }
                 }
                 Button("Snap to nearest speaker") { model.snapToNearestSpeakers([source.id]) }
                     .help("Moves the source onto the nearest speaker of the groups it sends to (a stereo pair: each side)")

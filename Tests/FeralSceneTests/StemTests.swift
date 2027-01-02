@@ -76,16 +76,41 @@ final class StemTests: XCTestCase {
         XCTAssertEqual(state.stemFront(g)!.azimuth, 0, accuracy: 0.01)
         XCTAssertEqual(state.stemFront(g)!.distance, 5, accuracy: 0.01)
         // Turn it to face the left, at 8 m, then halve its spread.
-        try state.apply(.updateSources(updates: state.placeStem(g, azimuth: 90, distance: 8)))
+        for c in state.placingStem(g, azimuth: 90, distance: 8) { try state.apply(c) }
         XCTAssertEqual(state.polar(of: state.source(g.sources[0])!.position).azimuth, 120, accuracy: 0.01)
-        XCTAssertEqual(state.stemFront(g)!.azimuth, 90, accuracy: 0.01)
-        XCTAssertEqual(state.stemFront(g)!.distance, 8, accuracy: 0.01)
+        XCTAssertEqual(state.stemFront(state.sourceGroup(g.id)!)!.azimuth, 90, accuracy: 0.01)
+        XCTAssertEqual(state.stemFront(state.sourceGroup(g.id)!)!.distance, 8, accuracy: 0.01)
         var narrow = state.sourceGroup(g.id)!
         narrow.stem!.spreadPercent = 50
         try state.apply(.setSourceGroup(group: narrow))
-        try state.apply(.updateSources(updates: state.placeStem(narrow)))
+        for c in state.placingStem(narrow) { try state.apply(c) }
         XCTAssertEqual(state.polar(of: state.source(g.sources[4])!.position).azimuth, 145, accuracy: 0.01, "Ls at 90 + 110/2")
-        XCTAssertEqual(state.stemFront(narrow)!.azimuth, 90, accuracy: 0.01)
+        XCTAssertEqual(state.stemFront(state.sourceGroup(g.id)!)!.azimuth, 90, accuracy: 0.01)
+    }
+
+    func testMovingABedMovesItsCentreAndKeepsItsShape() throws {
+        var (state, ring) = try ringShow()
+        let g = try add(Stem(format: "5.1"), to: &state, ring: ring)
+        let listener = state.system.listener.position
+        XCTAssertEqual(state.stemCentre(g)!, listener)
+        let before = g.sources.map { state.source($0)!.position }
+        try state.apply(.updateSources(updates: state.moveStem(g, to: Position(0, 0, 0))))
+        let moved = state.sourceGroup(g.id)!
+        let c = state.stemCentre(moved)!
+        XCTAssertEqual(c.x, 0, accuracy: 1e-9); XCTAssertEqual(c.y, 0, accuracy: 1e-9); XCTAssertEqual(c.z, 0, accuracy: 1e-9)
+        for (id, p) in zip(g.sources, before) {
+            let q = state.source(id)!.position
+            XCTAssertEqual(q.z, p.z - listener.z, accuracy: 1e-9, "every channel down by the same amount")
+        }
+        // Turning it keeps the new centre, and its channels stay 5 m from it.
+        for cmd in state.placingStem(moved, azimuth: 90) { try state.apply(cmd) }
+        let turned = state.sourceGroup(g.id)!
+        let c2 = state.stemCentre(turned)!
+        XCTAssertEqual(c2.z, 0, accuracy: 1e-3)
+        XCTAssertEqual(state.stemFront(turned)!.azimuth, 90, accuracy: 0.01)
+        XCTAssertEqual(state.stemFront(turned)!.distance, 5, accuracy: 0.01)
+        let l = state.source(g.sources[0])!.position
+        XCTAssertEqual(((l.x - c2.x) * (l.x - c2.x) + (l.y - c2.y) * (l.y - c2.y) + (l.z - c2.z) * (l.z - c2.z)).squareRoot(), 5, accuracy: 1e-3)
     }
 
     func testBedSharesItsLevelAndLFEPlaysOnlyIntoTheSubs() throws {
@@ -140,7 +165,7 @@ final class StemTests: XCTestCase {
         let energy = f.reduce(0) { $0 + $1 * $1 }
         XCTAssertEqual(10 * log10(energy), 0, accuracy: 1.5, "about unity power")
         // Turning the handle to 90° turns the field: the same wave now comes from behind (180°).
-        try state.apply(.updateSources(updates: state.placeStem(state.sourceGroup(g.id)!, azimuth: 90)))
+        for c in state.placingStem(state.sourceGroup(g.id)!, azimuth: 90) { try state.apply(c) }
         f = try feeds(from: 90)
         XCTAssertEqual(f.indices.max { abs(f[$0]) < abs(f[$1]) }, 4)
         // Moving the handle re-renders every channel.

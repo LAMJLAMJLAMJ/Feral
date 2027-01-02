@@ -379,7 +379,13 @@ final class EngineModel: ObservableObject {
     /// Turns, raises or moves a multichannel source as one (each optional).
     func placeStem(_ group: SourceGroup, azimuth: Double? = nil, elevation: Double? = nil, distance: Double? = nil) {
         guard let state else { return }
-        let updates = state.placeStem(group, azimuth: azimuth, elevation: elevation, distance: distance)
+        for c in state.placingStem(group, azimuth: azimuth, elevation: elevation, distance: distance) { apply(c) }
+    }
+
+    /// Moves a whole bed so its centre is at `centre`, its channels keeping their places round it.
+    func moveStem(_ group: SourceGroup, to centre: Position) {
+        guard let state else { return }
+        let updates = state.moveStem(group, to: centre)
         if !updates.isEmpty { apply(.updateSources(updates: updates)) }
     }
 
@@ -411,8 +417,7 @@ final class EngineModel: ObservableObject {
                 apply(.setSource(source: s))
             }
         }
-        let updates = scratch.placeStem(g, azimuth: front?.azimuth, elevation: front?.elevation, distance: front?.distance)
-        if !updates.isEmpty { apply(.updateSources(updates: updates)) }
+        for c in scratch.placingStem(g, azimuth: front?.azimuth, elevation: front?.elevation, distance: front?.distance) { apply(c) }
     }
 
     /// Renames a multichannel source, and its channels with it ("Drums L", "Drums R", ...).

@@ -74,14 +74,20 @@ public struct Stem: Codable, Equatable {
     /// An ambisonic field's roll round its front axis, in degrees (its yaw and pitch come from the
     /// first channel's position).
     public var roll: Double
+    /// A bed's centre, the point its channels sit round, kept as the average of its full-range
+    /// channels' positions less this (so moving every channel together moves the centre with them).
+    /// None: the listener is the centre.
+    public var centreOffset: Position?
 
     public init(format: String, order: Int = 1, channelOrder: StemChannelOrder = .smpte,
-                normalisation: AmbisonicNormalisation = .sn3d, spreadPercent: Double = 100, roll: Double = 0) {
+                normalisation: AmbisonicNormalisation = .sn3d, spreadPercent: Double = 100, roll: Double = 0,
+                centreOffset: Position? = nil) {
         self.format = format; self.order = order; self.channelOrder = channelOrder
         self.normalisation = normalisation; self.spreadPercent = spreadPercent; self.roll = roll
+        self.centreOffset = centreOffset
     }
 
-    enum CodingKeys: String, CodingKey { case format, order, channelOrder, normalisation, spreadPercent, roll }
+    enum CodingKeys: String, CodingKey { case format, order, channelOrder, normalisation, spreadPercent, roll, centreOffset }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -91,6 +97,7 @@ public struct Stem: Codable, Equatable {
         normalisation = try c.decodeIfPresent(AmbisonicNormalisation.self, forKey: .normalisation) ?? .sn3d
         spreadPercent = try c.decodeIfPresent(Double.self, forKey: .spreadPercent) ?? 100
         roll = try c.decodeIfPresent(Double.self, forKey: .roll) ?? 0
+        centreOffset = try c.decodeIfPresent(Position.self, forKey: .centreOffset)
     }
 
     public var isAmbisonic: Bool { format == Self.ambisonicFormat }
@@ -370,10 +377,11 @@ extension ShowState {
         if stem.isAmbisonic { return polar(of: first.position) }
         let slots = stem.slots
         let k = stem.spreadPercent / 100
+        let round = stemListener(group)
         var sx = 0.0, sy = 0.0, el = 0.0, dist = 0.0, n = 0.0
         for (i, id) in group.sources.enumerated() where i < slots.count && !slots[i].lfe {
             guard let s = source(id) else { continue }
-            let p = polar(of: s.position)
+            let p = round.polar(of: s.position)
             guard p.distance > 0 else { continue }
             let a = (p.azimuth - slots[i].azimuth * k) * .pi / 180
             sx += cos(a); sy += sin(a)
@@ -402,12 +410,77 @@ extension ShowState {
         }
         let slots = stem.slots
         let k = stem.spreadPercent / 100
+        let round = stemListener(group)
         return group.sources.enumerated().compactMap { i, id -> SourceUpdate? in
             guard i < slots.count, source(id) != nil else { return nil }
             let slot = slots[i]
             let p = slot.lfe ? Polar(azimuth: Self.wrap(az), elevation: -20, distance: d * 0.5)
                 : Polar(azimuth: Self.wrap(az + slot.azimuth * k), elevation: min(max(el + slot.elevation, -90), 90), distance: d)
-            return SourceUpdate(id: id, values: SourceValues(position: point(p)))
+            return SourceUpdate(id: id, values: SourceValues(position: round.point(p)))
+        }
+    }
+
+    /// What places a stem (see `placeStem`) keeping a bed's centre where it is: its group with the
+    /// centre kept, then its channels' new positions.
+    public func placingStem(_ group: SourceGroup, azimuth: Double? = nil, elevation: Double? = nil,
+                            distance: Double? = nil) -> [Command] {
+        let updates = placeStem(group, azimuth: azimuth, elevation: elevation, distance: distance)
+        guard !updates.isEmpty else { return [] }
+        var commands: [Command] = []
+        if let centre = stemCentre(group), let stem = stemKeepingCentre(group, centre, after: updates), stem != group.stem {
+            var g = group
+            g.stem = stem
+            commands.append(.setSourceGroup(group: g))
+        }
+        return commands + [.updateSources(updates: updates)]
+    }
+
+    /// The listener a bed's channels are placed round: the show's, moved to the bed's centre.
+    func stemListener(_ group: SourceGroup) -> Listener {
+        var l = system.listener
+        if let c = stemCentre(group) { l.position = c }
+        return l
+    }
+
+    /// The average position of a bed's full-range channels.
+    func stemMean(_ group: SourceGroup, positions: [UUID: Position] = [:]) -> Position? {
+        guard let stem = group.stem, !stem.isAmbisonic else { return nil }
+        let slots = stem.slots
+        let ps = group.sources.enumerated().compactMap { i, id -> Position? in
+            guard i < slots.count, !slots[i].lfe else { return nil }
+            return positions[id] ?? source(id)?.position
+        }
+        guard !ps.isEmpty else { return nil }
+        let n = Double(ps.count)
+        return Position(ps.map(\.x).reduce(0, +) / n, ps.map(\.y).reduce(0, +) / n, ps.map(\.z).reduce(0, +) / n)
+    }
+
+    /// A bed's centre, the point its channels sit round (the listener until it is moved). None for
+    /// an ambisonic stem, whose field is always round the listener.
+    public func stemCentre(_ group: SourceGroup) -> Position? {
+        guard let stem = group.stem, !stem.isAmbisonic else { return nil }
+        guard let o = stem.centreOffset, let m = stemMean(group) else { return system.listener.position }
+        return Position(m.x - o.x, m.y - o.y, m.z - o.z).tidy
+    }
+
+    /// The stem with its centre kept at `centre` once its channels are at `updates`.
+    public func stemKeepingCentre(_ group: SourceGroup, _ centre: Position, after updates: [SourceUpdate]) -> Stem? {
+        guard var stem = group.stem, !stem.isAmbisonic else { return group.stem }
+        var moved: [UUID: Position] = [:]
+        for u in updates { if let p = u.values.position { moved[u.id] = p } }
+        guard let m = stemMean(group, positions: moved) else { return stem }
+        stem.centreOffset = Position(m.x - centre.x, m.y - centre.y, m.z - centre.z)
+        return stem
+    }
+
+    /// Moves a whole bed so its centre is at `centre`: every channel, the LFE too, by the same amount.
+    public func moveStem(_ group: SourceGroup, to centre: Position) -> [SourceUpdate] {
+        guard let now = stemCentre(group) else { return [] }
+        let d = Position(centre.x - now.x, centre.y - now.y, centre.z - now.z)
+        return group.sources.compactMap { id in
+            guard let s = source(id) else { return nil }
+            let p = s.position
+            return SourceUpdate(id: id, values: SourceValues(position: Position(p.x + d.x, p.y + d.y, p.z + d.z).tidy))
         }
     }
 
@@ -436,6 +509,8 @@ extension ShowState {
         for u in updates {
             if let i = sources.firstIndex(where: { $0.id == u.id }), let p = u.values.position { sources[i].position = p }
         }
-        return (sources, group)
+        var placed = group
+        placed.stem = scratch.stemKeepingCentre(group, system.listener.position, after: updates)
+        return (sources, placed)
     }
 }

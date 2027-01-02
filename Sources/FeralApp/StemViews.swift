@@ -101,7 +101,7 @@ struct StemSection: View {
                 }
             }
             .help(stem.isAmbisonic ? "How far from the listener the virtual speakers it is decoded over sit (it matters to Delay and DBAP groups)"
-                  : "Every channel's distance from the listener")
+                  : "Every channel's distance from the bed's centre (the listener until you move the bed)")
             if !stem.isAmbisonic {
                 LabeledContent("Spread") {
                     Typed(value: stem.spreadPercent, range: 0...200, step: 5, unit: "%") { v in var s = stem; s.spreadPercent = v; model.setStem(group, s) }

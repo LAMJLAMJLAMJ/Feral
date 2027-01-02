@@ -58,7 +58,8 @@ A bed's channels sit at their format's standard angles round the listener, the s
 
 - **Channel order**: **SMPTE (L R C LFE Ls Rs)**, the WAV and Dolby order and the default, or **Film (L C R Ls Rs … LFE)**, Pro Tools' default. Changing it renames the channels and puts them at their new angles.
 - **Move together**: on, dragging one channel moves the whole bed. Turn it off to place a channel on its own.
-- **Azimuth**, **Elevation** and **Distance** turn, raise and move the whole bed. Azimuth is where its front (the centre channel) points.
+- **Azimuth**, **Elevation** and **Distance** turn, raise and move the whole bed round its centre. Azimuth is where its front (the centre channel) points.
+- The bed's centre starts on the listener. With **Move together** on, **Name and position** shows **Centre x (m)**, **Centre y (m)** and **Centre z (m)** instead of the channel's own position: type 0, 0, 0 and the whole bed moves so its centre is there, every channel keeping its place round it. Dragging the bed on the plan moves its centre too. With **Move together** off, the fields are the channel's own again.
 - **Spread**: 100 % puts each channel at its format's angle. Less pulls them towards the front (at 50 % a 5.1's surrounds sit at ±55°), and more pushes them round, up to 200 %.
 - **Put the channels back at their angles** undoes any channel you moved by hand.
 - **Editing**: which channel the name, Feral input and position fields below edit.
