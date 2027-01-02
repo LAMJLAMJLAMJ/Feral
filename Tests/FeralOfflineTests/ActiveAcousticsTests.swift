@@ -133,7 +133,7 @@ final class VirtualVenueExampleTests: XCTestCase {
         let dry = try energies(muted)
         // The unitary rooms add little early on and much more later: about 10 dB at 2-3 s, 17 dB at 3-4 s.
         XCTAssertGreaterThan(wet[3], 10 * dry[3], "the mics lengthen the decay: with \(wet), muted \(dry)")
-        // The report sees it as stable, close to the safe limit (micGainDB 10).
+        // The report sees it as stable, close to the safe limit (micGainDB 4).
         let report = state.engineConfig(base: config).activeAcousticsReport()
         XCTAssertEqual(report.mics.count, 4)
         XCTAssertNotNil(report.loopDB)
@@ -158,10 +158,10 @@ final class VirtualVenueExampleTests: XCTestCase {
             }
             return (c.activeAcousticsReport(), e)
         }
-        let (low, eLow) = try run(4)
+        let (low, eLow) = try run(-2)
         XCTAssertEqual(low.status, .ok, low.summary)
         XCTAssertLessThan(eLow.last! / eLow[0], 1e-6)
-        let (high, eHigh) = try run(20)
+        let (high, eHigh) = try run(14)
         XCTAssertEqual(high.status, .unstable, high.summary)
         // The mics clip at +12 dBFS, so a runaway loop holds at that level instead of growing.
         XCTAssertGreaterThan(eHigh.last!, 0.5 * eHigh[0], "at +20 dB the loop does not die away: \(eHigh)")

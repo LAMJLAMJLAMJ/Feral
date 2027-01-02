@@ -334,9 +334,16 @@ public final class SpatialRenderer {
         let inputs = config.inputs
         for source in sources where source.input >= 1 && source.input <= inputs {
             let link = source.link.flatMap { $0 >= 1 && $0 <= inputs ? $0 - 1 : nil }
-            let params = InputParams(eq: source.eq, compressor: source.compressor, link: link, sampleRate: sampleRate,
+            var params = InputParams(eq: source.eq, compressor: source.compressor, link: link, sampleRate: sampleRate,
                                      trimDB: source.trimDB ?? 0, invert: source.invert ?? false, delayMS: source.delayMS ?? 0,
                                      airDB: source.airDB ?? 0, gate: source.gate)
+            if let b = source.buses {
+                params.buses = true
+                params.earlyGain = Float(pow(10, min(b.earlyDB, 24) / 20))
+                params.lateGain = Float(pow(10, min(b.lateDB, 24) / 20))
+                params.earlyEQ = b.earlyEQ.prefix(InputParams.busBands).map { Biquad($0, sampleRate: sampleRate) }
+                params.lateEQ = b.lateEQ.prefix(InputParams.busBands).map { Biquad($0, sampleRate: sampleRate) }
+            }
             if !params.isPlain { state.setInput(source.input - 1, params) }
         }
         addReverb(to: state)
@@ -393,6 +400,12 @@ public final class SpatialRenderer {
                 p.hpfHz = r.late.hpfHz
                 p.lpfHz = r.late.lpfHz
                 p.seed = z
+                if let cluster = r.cluster {
+                    p.cluster = pow(10, cluster.gainDB / 20)
+                    let volume = cluster.volumeM3 ?? (r.high.x - r.low.x) * (r.high.y - r.low.y) * (r.high.z - r.low.z)
+                    p.clusterSpan = ClusterSettings.span(volumeM3: volume, speedOfSound: c) * sampleRate
+                    p.clusterDiffusion = cluster.diffusion
+                }
                 state.setRoom(core, p)
                 guard p.on else { continue }
                 // Every speaker gets every line, each with its own signs, at a level that keeps the
@@ -403,7 +416,7 @@ public final class SpatialRenderer {
                 let level = pow(10, r.levelDB / 20) / Double(room.outputs.count).squareRoot() * fader
                 for (i, o) in room.outputs.enumerated() {
                     let share = zones == 1 ? 1 : room.zoneWeights[i][z]
-                    let g = Float(level * share)
+                    let g = Float(level * share * pow(10, (r.trims[o + 1] ?? 0) / 20))
                     guard share > 1e-4 else { continue }
                     for line in 0..<Int(FERAL_ROOM_LINES) {
                         state.addRoomOutput(room: core, line: line, output: o, gain: ImageSources.tailSign(speaker: i, line: line) ? -g : g)

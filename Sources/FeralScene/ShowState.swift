@@ -58,6 +58,8 @@ public enum Command: Codable, Equatable {
     case setEarlyMute(mute: Bool)
     /// Sets the Master and Reverb faders and their mutes.
     case setMix(mix: Mix)
+    /// Sets the active acoustics calibration (the mics' shared EQs and gain, the lock); none clears it.
+    case setCalibration(calibration: Calibration?)
 
     /// The sources whose values the command sets directly, so a fade running on them stops.
     public var touchedSources: [UUID] {
@@ -196,6 +198,10 @@ public struct ShowState: Equatable {
 
         case .setSource(let source):
             try checkValues(source)
+            if let i = sourceIndex(source.id), show.calibration?.locked == true, show.sources[i].roomMic,
+               show.sources[i].buses != source.buses || !source.roomMic {
+                throw ConfigError("source \(source.label): the calibration is locked, so its buses can't change: unlock it first")
+            }
             if let i = sourceIndex(source.id) {
                 let sameInput = show.sources[i].input == source.input
                 show.sources[i] = source
@@ -427,6 +433,18 @@ public struct ShowState: Equatable {
             show.earlyMute = mute ? true : nil
             return .sources(show.sources.filter { $0.roomMic && !$0.early.isEmpty }.map(\.id))
 
+        case .setCalibration(let calibration):
+            try calibration?.check()
+            let old = show.calibration
+            if let o = old, o.locked {
+                let next = calibration ?? Calibration()
+                if next.locked && o.lockedPartDiffers(from: next) || calibration == nil {
+                    throw ConfigError("the calibration is locked: unlock it first")
+                }
+            }
+            show.calibration = calibration
+            return old == calibration ? .none : .sources(show.sources.filter(\.roomMic).map(\.id))
+
         case .setMix(let mix):
             try mix.check()
             let old = show.mix ?? Mix()
@@ -489,6 +507,9 @@ public struct ShowState: Equatable {
             if let id = r.room, room(id) == nil { throw ConfigError("source \(s.label) plays into room \(id), which does not exist") }
         }
         guard s.early.isEmpty || s.roomMic else { throw ConfigError("source \(s.label): only a room mic has an Early Matrix") }
+        guard s.buses == nil || s.roomMic else { throw ConfigError("source \(s.label): only a room mic has Early and Late buses") }
+        try s.buses?.early.check("source \(s.label) Early bus")
+        try s.buses?.late.check("source \(s.label) Late bus")
         guard Set(s.early.map(\.speaker)).count == s.early.count else {
             throw ConfigError("source \(s.label): the Early Matrix has two crosspoints to one speaker")
         }
@@ -747,6 +768,9 @@ public struct ShowState: Equatable {
                              invert: s.invert, delayMS: s.delayMS, link: stereoPartner(of: s.id).flatMap { source($0)?.input })
         c.roomMic = true
         c.gate = s.gate
+        if s.buses != nil || show.calibration != nil {
+            c.buses = MicBusesConfig(s.buses ?? MicBuses(), calibration: show.calibration)
+        }
         if show.earlyMute != true {
             let early = s.early.compactMap { e -> EarlyTapConfig? in
                 guard !e.mute, let sp = speaker(e.speaker) else { return nil }
@@ -788,6 +812,11 @@ public struct ShowState: Equatable {
             c.late = r.late
             c.reverbGain = mix.reverbGain
             c.facing = system.listener.facing
+            if var cluster = r.cluster {
+                if cluster.volumeM3 == nil { cluster.volumeM3 = r.width * r.depth * r.height }
+                c.cluster = cluster
+            }
+            for t in r.trims { if let o = speaker(t.speaker)?.output { c.trims[o] = t.dB } }
             return c
         }
     }

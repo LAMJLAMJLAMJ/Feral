@@ -192,9 +192,12 @@ extension EngineConfig {
                                                 loopDB: nil, mute: s.mute)
             if !s.mute {
                 let early = (s.early ?? []).filter { $0.output >= 1 && $0.output <= outputs }
+                // Its buses' broadband gains (the calibration's mic gain included; their EQ left out).
+                let earlyBus = s.buses.map { pow(10, $0.earlyDB / 10) } ?? 1
+                let lateBus = s.buses.map { pow(10, $0.lateDB / 10) } ?? 1
                 var earlyPower = 0.0
                 for e in early {
-                    let p = pow(10, min(s.gainDB + e.gainDB, cap) / 10)
+                    let p = pow(10, min(s.gainDB + e.gainDB, cap) / 10) * earlyBus
                     feed[e.output, default: 0] += p
                     earlyPower += p
                 }
@@ -210,8 +213,10 @@ extension EngineConfig {
                     roomMics[rv.room] += 1
                     // A unitary room passes the mic's power whole, spread over its lines, which play
                     // on every one of its speakers at the room's level shared between them.
-                    let each = pow(10, (send + r.levelDB) / 10) / Double(roomOutputs[rv.room].count)
-                    for o in roomOutputs[rv.room] { feed[o, default: 0] += each }
+                    // The Cluster, fed from the same input, adds its power on top of the tail's.
+                    let cluster = r.cluster.map { 1 + pow(10, $0.gainDB / 10) } ?? 1
+                    let each = pow(10, (send + r.levelDB) / 10) * lateBus * cluster / Double(roomOutputs[rv.room].count)
+                    for o in roomOutputs[rv.room] { feed[o, default: 0] += each * pow(10, (r.trims[o] ?? 0) / 10) }
                 }
             }
             feeds.append(feed)

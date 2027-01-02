@@ -90,9 +90,37 @@ The estimate errs on the safe side: in the example show it says unstable about 2
 
 - every speaker, by its distance (1/distance, and its travel time), a buffer late, like an interface's round trip;
 - every other source's input, from where that source stands, as a performer would be heard unamplified;
-- the bare venue's own reverb (`decayS`, 1.2 s by default, at `reverbDB`, -18 dB re 1 m by default), decorrelated from mic to mic.
+- the bare venue's own reverb (`decayS`, 1.2 s by default, at `reverbDB`, -18 dB re each speaker's direct sound at 1 m by default), decorrelated from mic to mic.
 
-`micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, the report says ok up to about +8 dB, close at +10, over at +12 and unstable from +14; the simulation itself feeds back at about +16 (the first stage, with every mic summed into one input of the room, fed back at about +8). A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
+`micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, the report says ok up to about 0 dB, close at +2 to +4, over at +6 and unstable from +8; the simulation itself feeds back at about +9. Each speaker and performer makes its own reverberant field, as in a hall: a speaker alone is `reverbDB` above its reverb at 1 m, so its direct sound and reverb match at the critical distance (about 8 m at -18 dB), which is what the calibration's Transfer step measures. A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
+
+### Active acoustics: mic buses, Cluster, calibration and design checks
+
+These follow L-Acoustics' Ambiance design guide and calibration process (2025).
+
+- **Mic buses.** A room mic's inspector (**Mic buses**) splits it into an **Early** bus (feeding its Early Matrix) and a **Late** bus (feeding its room's tail), each with its own gain and up to 4 flattening EQ bands. Shared by both buses, from the calibration: up to 8 feedback EQ bands, 4 signature bands and the mic gain. Each bus runs 16 biquads in the core. The **Role** picker marks a mic as Room (in the hall, away from the performers) or Stage (near them), for the design checks.
+- **Cluster.** A room's inspector has a **Cluster** section: a dense burst of reflections built from what feeds the tail, spread over four mean free paths of a virtual room (its volume, or Auto for the room's box), with a gain against the tail (the guide starts at -6 dB) and a diffusion.
+- **Speaker trims.** A room's **Speaker trims** lift or lower its tail and cluster on each speaker (-12 to +6 dB), to even the reverb over the audience. The Early Matrix and the direct sound are not affected.
+- **Calibration.** **Window > Active Acoustics**, **Calibration** tab. Nine steps, each run by the engine through the real speakers and mics (sweeps at the chosen level and length):
+  1. **Preset:** the mic rooms at 0 dB, a 15 ms onset, the Cluster at -6 dB with no diffusion, filters off.
+  2. **Room:** a sweep from the stage speaker, recorded on the room mics: the room's passive RT (T20 at 500 Hz) and its direct-to-reverberant ratio. The RT sets the rooms' decay and the design checks.
+  3. **Transfer:** each speaker in turn, recorded on every mic: the speaker-by-mic matrix. Early crosspoints whose direct-to-reverberant ratio is over -3 dB are muted (the mic is too close to that speaker).
+  4. **Flatten Early** and 5. **Flatten Late:** a sweep in place of each mic, through its bus only. Each bus gets a gain so the diagonals sit within 3 dB, and 4 PEQ bands towards the target (flat to 500 Hz, then -2 dB per octave, 60 Hz to 6 kHz).
+  6. **Balance:** sets the Cluster 6 dB under the Late level.
+  7. **Feedback:** the whole open loop, mic to mic, with both buses on. Its largest eigenvalue per frequency shows where it would ring. 8 PEQ bands (60 Hz to 4 kHz) bring its peak-to-mean under 6 dB, and the mic gain is set so the loop sits 3 dB under instability.
+  8. **Verify:** measures the loop again and reports the margin.
+  9. **Finish:** locks the calibration. Locked, the buses and the calibration can't change until you **Unlock**.
+
+  **Run all** runs steps 1 to 8 in order and stops at the first failure. Preset starts the mics at -12 dB (the calibration's mic gain) so the louder preset can't feed back; Feedback sets the real gain. **Clear all…** starts again from nothing (no calibration, the mics' buses off, muted Early crosspoints unmuted, no reports; the rooms keep their settings). Transfer never mutes every crosspoint of a mic: it keeps its two least coupled. The Active Acoustics loop values count the buses' gains, the calibration's mic gain, the Cluster and the trims. With **Apply** off, a step reports without changing the show. **Listen to** plays pink noise into one mic's Late bus, with the others muted, so you can hear each mic's reverb. Each step's report (lines, tables, curves) stays in the window and goes to the engine log. From Terminal: `feral-cli calibrate` (the steps and their reports), `feral-cli calibrate STEP [level=-30] [--seconds 3] [dry]`, `feral-cli calibrate all`, `feral-cli calibrate listen MIC`, `feral-cli calibrate cancel`.
+- **Design checks.** The **Design** tab (and `feral-cli design`, offline, from the show file) works out the room's critical distance r_c = 0.057·√(QV/T). V is the mic rooms' box; T is the measured RT, or 1 s until the Room step has run. It then checks:
+  - room mics at least r_c apart, and from the speakers they feed;
+  - room mics at least r_c at Q = 3 from the scene speakers and the audience;
+  - stage mics within r_c of a performer, 1.5 m apart, and clear of the scene speakers;
+  - each reverb speaker no further from its neighbour than from the nearest seat;
+  - the overheads (the top layer) trimmed about 2 dB over the surrounds;
+  - the reverb speakers' level spread over the audience areas' seats (aim under 3 dB, at most 5).
+
+On the virtual venue (`examples/virtual-venue.json`), Run all ends with the loop 3.0 dB under instability, and it stays stable.
 
 In the app, output groups are at the top of the **Speakers** list: the Group button (or right-click on speakers) makes one from the selected speakers, and its inspector sets the name, level, algorithm and the algorithm's settings, and ticks its speakers with a trim each. A group with no speakers yet (or VBAP with fewer than two) plays nothing until it has them, so a group can be built up a speaker at a time. A speaker's inspector ticks the groups it is in.
 
@@ -303,7 +331,7 @@ For the headphone monitor, open Audio > Patch, Outputs, patch the last two rows 
 
 `max/FeralTest.maxpat` does all of this in one patch: test sources, a plan to drag sources over OSC, source and room controls, meters for every output and the headphones. See `max/README.md` for its setup.
 
-**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +10 dB: clearly longer than the Hall alone, stable, and shown as close to the safe limit in the Active Acoustics window. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
+**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +4 dB: clearly longer than the Hall alone, stable, and shown as close to the safe limit in the Active Acoustics window. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
 
 `feral-engine devices` gives the exact name and channel count. With BlackHole 16ch, the 26-output example does not fit: use `"outputs": 14`, `"firstOutputChannel": 3` and a smaller show. With 128ch you can go up to 64 in and 64 out. BlackHole runs on its own clock, which is fine for testing but is not what a show would use.
 
