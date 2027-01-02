@@ -1,5 +1,7 @@
 # The main window
 
+![The main window: sidebar on the left, output meters, plan and height view in the middle with the mixer under them, and the inspector on the right](images/01-main-window.png)
+
 From left to right: the **sidebar**, the **plan** with the **output meters** above it and the **height view** beside it, the **mixer** underneath (when shown), and the **inspector** on the right.
 
 ## Toolbar
