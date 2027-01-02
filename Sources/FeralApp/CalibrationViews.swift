@@ -183,7 +183,7 @@ private struct ReportView: View {
                     Text(line).fixedSize(horizontal: false, vertical: true)
                 }
                 if !r.curves.isEmpty {
-                    CurvesView(frequencies: r.frequencies, curves: r.curves).frame(height: 220)
+                    CurvesView(frequencies: r.frequencies, curves: r.curves)
                 }
                 ForEach(Array(r.tables.enumerated()), id: \.offset) { _, t in TableView(table: t) }
             } else {
@@ -253,20 +253,35 @@ private struct CurvesView: View {
         let all = curves.flatMap(\.db).filter(\.isFinite)
         let top = ((all.max() ?? 6) / 6).rounded(.up) * 6, bottom = ((all.min() ?? -18) / 6).rounded(.down) * 6
         VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 2) {
+            Text("Level (dB)").font(.caption2).foregroundStyle(.secondary)
+                .fixedSize().rotationEffect(.degrees(-90)).frame(width: 14, height: 200)
+            VStack(spacing: 2) {
             Canvas { ctx, size in
                 guard let f0 = frequencies.first, let f1 = frequencies.last, f1 > f0, top > bottom else { return }
-                func x(_ f: Double) -> CGFloat { CGFloat(log(f / f0) / log(f1 / f0)) * size.width }
-                func y(_ d: Double) -> CGFloat { CGFloat((top - d) / (top - bottom)) * size.height }
-                for f in [100.0, 1000, 10000] where f > f0 && f < f1 {
-                    ctx.stroke(Path { $0.move(to: CGPoint(x: x(f), y: 0)); $0.addLine(to: CGPoint(x: x(f), y: size.height)) },
-                               with: .color(.secondary.opacity(0.3)))
+                // Room on the left for the dB ticks and underneath for the frequencies.
+                let left: CGFloat = 30, below: CGFloat = 14
+                let w = size.width - left, h = size.height - below
+                func x(_ f: Double) -> CGFloat { left + CGFloat(log(f / f0) / log(f1 / f0)) * w }
+                func y(_ d: Double) -> CGFloat { CGFloat((top - d) / (top - bottom)) * h }
+                ctx.fill(Path(CGRect(x: left, y: 0, width: w, height: h)), with: .color(Color.primary.opacity(0.03)))
+                for f in [20.0, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] where f >= f0 && f <= f1 {
+                    let major = [100.0, 1000, 10000].contains(f)
+                    ctx.stroke(Path { $0.move(to: CGPoint(x: x(f), y: 0)); $0.addLine(to: CGPoint(x: x(f), y: h)) },
+                               with: .color(.secondary.opacity(major ? 0.3 : 0.12)))
+                    let label = f >= 1000 ? String(format: "%.0fk", f / 1000) : String(format: "%.0f", f)
+                    ctx.draw(Text(label).font(.system(size: 9)).foregroundColor(.secondary),
+                             at: CGPoint(x: x(f), y: h + 2), anchor: .top)
                 }
                 var d = bottom
                 while d <= top {
-                    ctx.stroke(Path { $0.move(to: CGPoint(x: 0, y: y(d))); $0.addLine(to: CGPoint(x: size.width, y: y(d))) },
+                    ctx.stroke(Path { $0.move(to: CGPoint(x: left, y: y(d))); $0.addLine(to: CGPoint(x: size.width, y: y(d))) },
                                with: .color(.secondary.opacity(0.2)))
+                    ctx.draw(Text(String(format: "%.0f", d)).font(.system(size: 9)).foregroundColor(.secondary),
+                             at: CGPoint(x: left - 3, y: y(d)), anchor: .trailing)
                     d += 6
                 }
+                ctx.clip(to: Path(CGRect(x: left, y: 0, width: w, height: h)))
                 for c in curves {
                     var p = Path()
                     var started = false
@@ -279,8 +294,11 @@ private struct CurvesView: View {
                                style: StrokeStyle(lineWidth: after ? 2.2 : 1.6, lineCap: .round, dash: target ? [8, 5] : after ? [1, 4] : []))
                 }
             }
-            .background(Color.primary.opacity(0.03))
-            Text(String(format: "%.0f to %+.0f dB, a line every 6 dB; lines at 100 Hz, 1 kHz and 10 kHz. Each mic: dark solid before, light dotted after (with its gain); grey dashed: the target.", bottom, top))
+            .frame(height: 200)
+            Text("Frequency (Hz)").font(.caption2).foregroundStyle(.secondary)
+            }
+            }
+            Text("Each mic: dark solid before, light dotted after (with its gain); grey dashed: the target.")
                 .font(.caption2).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading, spacing: 2) {
                 ForEach(names, id: \.self) { n in
