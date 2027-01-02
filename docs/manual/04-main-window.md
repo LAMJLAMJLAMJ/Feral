@@ -65,6 +65,8 @@ Input meters are next to each source: in the Sources list, on the plan, in the m
 
 Under the plan (⇧⌘X) or in its own window (**Window > Mixer**, ⌥⌘X). A strip per source, or per source group on the **Groups** tab.
 
+![The mixer: a strip per source with polarity, trim, delay, GT, EQ and CMP, fader, mute, S and PFL; Master and Reverb at the right](images/02-mixer.png)
+
 - **Fader**: -∞ to +10 dB, 0 dB three quarters up. Drag to move, double-click for 0 dB. Click the strip's name to select the source.
 - **Mute**, and colour tags for the source's groups.
 - **Ø** inverts polarity; **trim** (dB) and **input delay** (ms): drag the value up or down (Option for fine steps), double-click to reset.
