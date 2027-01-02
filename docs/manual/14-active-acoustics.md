@@ -28,17 +28,22 @@ Each bus has its own **Gain** and up to 4 flattening EQ bands. Shared by both, a
 
 **Window > Active Acoustics (room mics, Early Matrix, loop)** (⌥⌘A). Four tabs: Mics and loop, Early Matrix, Calibration and Design.
 
-### Mics and loop
+![The Active Acoustics window: the loop status "Likely to feed back" with its values above the tabs, and the Mics and loop tab listing four room mics](images/07-active-acoustics.png)
 
-- **Loop**: the status, with the **Loop gain**, the **Safe limit**, the **Margin** (how far the gain can go up before the safe limit) and the **Power gain** (how much louder the room gets). The status is one of:
+### The loop status (always at the top)
+
+Above the tabs: the status, with **Room mics**, **Channels**, **Speakers fed**, **Power gain** (how much louder the room gets), **Loop gain**, the **50 % limit**, the **Safe limit** and the **Margin** (how far the gain can go up before the safe limit; red when it is below). The top right says where the loop values come from (for now, the virtual venue). The status is one of:
   - **Stable, with margin** (3 dB or more under the safe limit)
   - **Close to the safe limit**
   - **Over the safe limit: may ring**
   - **Likely to feed back**
   - **Room mics feed nothing yet**
   - **Loop gain unknown** (no venue to work it out from)
-- Notes, such as a warning when the room's decay is more than twice the venue's own (a double slope can then be heard).
-- Each room, and one row per **room mic**: its live input level, **Room**, **Line**, **Send**, Early Matrix crosspoints, **Nearest** speaker and its own loop gain.
+Below them, warnings with what to do (such as "Bring the sends or the Early Matrix down"), and a line per room (its mics, decay and the venue's own decay; a warning comes when the room's decay is more than twice the venue's, as a double slope can then be heard).
+
+### Mics and loop
+
+One row per room mic: **In** (its Feral input), **Mic**, live **Level**, **Room**, **Line**, **Send**, **Early** (its Early Matrix crosspoints), **Nearest** speaker and **Loop** (its own loop gain).
 
 For now the loop is worked out from the virtual venue. It errs on the safe side: in the example show it says "Likely to feed back" 2 to 3 dB before the simulation really does. The engine log also gets a line each time the status or margin changes.
 
