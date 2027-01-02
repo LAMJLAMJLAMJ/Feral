@@ -529,7 +529,11 @@ public struct Calibrator {
         // Each mic's own response (its bus into itself, the diagonal), before any EQ: what the guide
         // flattens. What it hears of the other mics' buses is the Feedback step's to handle (and is
         // reported below when it is louder than its own).
-        let flat = (0..<n).map { r in bare.smoothedPower(r, r, at: grid, fraction: 12).map(powerDB) }
+        // Fitted at 1/3 octave: finer than that, a mic's response is the room's ripple at that one
+        // spot, which EQ can't correct for the whole room.
+        let flat = (0..<n).map { r in
+            PEQFit.smooth(bare.smoothedPower(r, r, at: grid, fraction: 12).map(powerDB), frequencies: grid, fraction: 3)
+        }
         let heard = diag.indices.filter { diag[$0] > Calibrator.silentDB }
         guard !heard.isEmpty else {
             throw ConfigError(late ? "calibration: no mic's Late bus reaches the mics; check the room mics send to a room that plays on speakers"
@@ -547,7 +551,7 @@ public struct Calibrator {
         var ptm: [(Double, Double)] = []
         for r in 0..<n {
             let bands = PEQFit.fit(curve: flat[r], target: targets[r], frequencies: grid, bands: MicBus.maxBands, maxBoost: 6,
-                                   maxCut: 15, sampleRate: sampleRate)
+                                   maxCut: 15, sampleRate: sampleRate, maxQ: 4)
             eqs.append(bands)
             let after = zip(flat[r], grid).map { $0 + Calibrator.responseDB(bands, at: $1, sampleRate: sampleRate) }
             ptm.append((PEQFit.peakToMean(zip(flat[r], targets[r]).map { $0 - $1 }), PEQFit.peakToMean(zip(after, targets[r]).map { $0 - $1 })))
@@ -814,6 +818,7 @@ public enum PEQFit {
             eq.append(EQBand(.peak, hz: (f[k] * 10).rounded() / 10, q: (q * 100).rounded() / 100, gainDB: (gain * 10).rounded() / 10))
         }
         // Refine the gains together: each moves by the mean residual over its own width.
+        func rms() -> Double { let r = residual(); return (r.map { $0 * $0 }.reduce(0, +) / Double(n)).squareRoot() }
         for _ in 0..<4 {
             for i in eq.indices {
                 let r = residual()
@@ -826,7 +831,27 @@ public enum PEQFit {
                 eq[i].gainDB = ((min(maxBoost, max(-maxCut, band.gainDB - 0.8 * mean))) * 10).rounded() / 10
             }
         }
-        return eq.filter { abs($0.gainDB) >= 0.3 }
+        eq = eq.filter { abs($0.gainDB) >= 0.3 }
+        // Keep only the bands that bring the curve closer to the target: a band on a single ripple
+        // of a reverberant response can make the rest worse.
+        var i = eq.count - 1
+        while i >= 0 {
+            let with = rms()
+            let band = eq.remove(at: i)
+            if rms() > with - 0.05 { eq.insert(band, at: i) }
+            i -= 1
+        }
+        return eq
+    }
+
+    /// A dB curve on log-spaced points smoothed over `fraction` of an octave (power average).
+    public static func smooth(_ db: [Double], frequencies f: [Double], fraction: Double) -> [Double] {
+        f.indices.map { k in
+            let lo = f[k] * pow(2, -0.5 / fraction), hi = f[k] * pow(2, 0.5 / fraction)
+            let inBand = f.indices.filter { f[$0] >= lo && f[$0] <= hi }
+            let p = inBand.map { pow(10, db[$0] / 10) }.reduce(0, +) / Double(max(1, inBand.count))
+            return 10 * log10(max(p, 1e-30))
+        }
     }
 }
 
