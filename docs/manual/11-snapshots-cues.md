@@ -12,14 +12,18 @@ Sidebar > **Snapshots** > **Store** stores every source as a new snapshot. From 
 
 A new snapshot stores everything. Narrow it in the snapshot's inspector:
 
-- **Stores**: a switch per field, for every source in the snapshot: position, level (gain), mute, spread, sends, LFE, input (trim, polarity, delay), gate, EQ, compressor, distance, reverb (room, send, reflections), and **Rooms** (decay, size, levels, walls, mute). "3 of 8 sources" means only some sources store that field.
+<img src="images/06-snapshot-stores.png" alt="A snapshot's inspector: name, fade and curve, then the Stores list with only Position on" width="300" align="right">
+
+- **Stores**: a switch per field, for every source in the snapshot: **Position**, **Level**, **Mute**, **Spread**, **Sends**, **LFE send**, **Input (trim, polarity, delay)**, **Gate**, **EQ**, **Compressor**, **Distance modelling** and **Reverb (room, send, reflections)**. "3 of 8 sources" means only some sources store that field.
 - **Sources**: All, None, or a tick per source group.
-- A tick per **room**.
+- A tick per **room**: each ticked room stores its sound (decay, size, levels, walls, mute).
 - **Edit scope grid…**: a grid of sources by fields, where each tick stores one field for one source. So the drums can recall only their gates while the vocals recall their positions.
 
 Turning anything on stores it as it is at that moment. **Update from the sources as they are** stores everything again, keeping exactly the same scope. A recall leaves alone every source, field and room it does not store.
 
 From Terminal: `feral-cli store "Act 2" --sources 1,2,G:Drums --fields position,gate --rooms 1`.
+
+<br clear="right">
 
 ### Recalling
 
