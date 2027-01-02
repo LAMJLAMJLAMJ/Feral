@@ -17,6 +17,10 @@ struct FeralApp: App {
                 .onAppear { model.connect(host: host, port: port) }
         }
         .commands {
+            CommandGroup(after: .newItem) {
+                Divider()
+                ResetEverythingButton(model: model)
+            }
             CommandGroup(after: .windowArrangement) {
                 OpenMonitorButton()
                 OpenMixerButton()
@@ -143,6 +147,7 @@ struct ContentView: View {
                     .frame(width: 320)
                 }
             }
+            .modifier(ResetConfirmation(model: model, selection: $selection, multiple: $multiple))
         }
         .navigationTitle(model.state?.show.name ?? "Feral")
         .navigationSubtitle(subtitle)
