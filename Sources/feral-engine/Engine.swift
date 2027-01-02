@@ -274,8 +274,26 @@ final class Engine {
         echo(command)
         switch command {
         case .setMotionTrack, .removeMotionTrack, .setMotionTransport: motion?.showChanged()
+        case .resetShow: resetRuntime()
         default: break
         }
+    }
+
+    /// After a reset: nothing the old show started keeps running (fades, clips, cue position,
+    /// position owners, solo/PFL, calibration reports).
+    private func resetRuntime() {
+        fades = []
+        fadeTimer?.cancel()
+        fadeTimer = nil
+        currentCue = nil
+        owners = [:]
+        listenSolo = []
+        listenPFL = []
+        applyListen()
+        motion?.stopAll()
+        motion?.showChanged()
+        calibration.reset(core: core)
+        broadcastStatus()
     }
 
     // MARK: - The virtual venue
@@ -1189,6 +1207,7 @@ final class Engine {
         case .setAudience(let a): return "set \(a.count) audience area(s)"
         case .setSpeakerSet(let s): return "set speaker set \(s.label)"
         case .removeSpeakerSet: return "removed a speaker set"
+        case .resetShow(let keep): return keep ? "reset the show (kept the speakers and output groups)" : "reset everything"
         }
     }
 
