@@ -230,6 +230,9 @@ public struct Speaker: Codable, Equatable, Identifiable {
     public var limiterReleaseMS: Double
     /// The speaker set (TiMax speaker type) whose settings Robin Plus applies to it; none for no set.
     public var set: UUID?
+    /// A layout's LFE speaker: the output group it was added with (it plays in the LFE group, not
+    /// in that one), so deleting the group with its speakers takes it too.
+    public var layoutGroup: UUID?
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, output: Int, position: Position, type: String? = nil,
                 delayMS: Double = 0, trimDB: Double = 0, invert: Bool = false, mute: Bool = false, eq: [EQBand] = [],
@@ -240,7 +243,7 @@ public struct Speaker: Codable, Equatable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, number, name, output, position, type, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS, set
+        case id, number, name, output, position, type, delayMS, trimDB, invert, mute, eq, limiterDB, limiterReleaseMS, set, layoutGroup
     }
 
     public init(from decoder: Decoder) throws {
@@ -259,6 +262,7 @@ public struct Speaker: Codable, Equatable, Identifiable {
         limiterDB = try c.decodeIfPresent(Double.self, forKey: .limiterDB)
         limiterReleaseMS = try c.decodeIfPresent(Double.self, forKey: .limiterReleaseMS) ?? 200
         set = try c.decodeIfPresent(UUID.self, forKey: .set)
+        layoutGroup = try c.decodeIfPresent(UUID.self, forKey: .layoutGroup)
     }
 
     /// "3 Main L" or "3".

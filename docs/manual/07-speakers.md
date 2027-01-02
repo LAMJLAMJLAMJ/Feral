@@ -23,7 +23,7 @@ An output group is a set of speakers and the algorithm that pans sources over th
 **Group** (or right-click selected speakers) makes a group from them. A group's inspector sets its name, level, **Algorithm** and the algorithm's settings, and ticks its speakers with a trim each. A group with no speakers yet plays nothing, so you can build one up a speaker at a time.
 
 - A speaker can be in **one Delay or Robin Plus group only**, and in any number of others (their feeds add up).
-- **Delete group** removes the group (the speakers stay); **Delete group and its N speakers** removes both. Every source's send to the group goes too, also from snapshots.
+- **Delete group** removes the group (the speakers stay); **Delete group and its N speakers** removes both, and a layout's LFE speaker with them (it sits in the LFE group, not the layout's own group). Every source's send to the group goes too, also from snapshots.
 
 ### Which algorithm
 

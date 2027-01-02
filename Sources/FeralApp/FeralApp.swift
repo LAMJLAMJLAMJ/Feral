@@ -361,7 +361,7 @@ struct SidebarView: View {
                                         }
                                         Divider()
                                         Button("Delete group…", role: .destructive) { deletingGroup = g }
-                                        Button("Delete group and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")…", role: .destructive) {
+                                        Button(Self.deleteWithSpeakersTitle(g, state), role: .destructive) {
                                             deletingGroupAndSpeakers = g
                                         }
                                         .disabled(g.speakers.isEmpty)
@@ -462,11 +462,12 @@ struct SidebarView: View {
                             titleVisibility: .visible) {
             Button("Delete group and speakers", role: .destructive) {
                 if let g = deletingGroupAndSpeakers {
+                    let speakers = model.state?.speakersDeletedWith(g) ?? g.speakers
                     model.apply(.removeGroup(id: g.id))
-                    model.deleteSpeakers(g.speakers)
+                    model.deleteSpeakers(speakers)
                     multiple = []
                     if selection == .speakerGroup(g.id) { selection = nil }
-                    if case .speaker(let id) = selection, g.speakers.contains(id) { selection = nil }
+                    if case .speaker(let id) = selection, speakers.contains(id) { selection = nil }
                 }
                 deletingGroupAndSpeakers = nil
             }
@@ -476,9 +477,17 @@ struct SidebarView: View {
         }
     }
 
+    /// "Delete group and its 6 speakers…", counting a layout's LFE.
+    private static func deleteWithSpeakersTitle(_ g: SpeakerGroup, _ state: ShowState) -> String {
+        let n = state.speakersDeletedWith(g).count
+        return "Delete group and its \(n) speaker\(n == 1 ? "" : "s")…"
+    }
+
     private var groupAndSpeakersTitle: String {
         guard let g = deletingGroupAndSpeakers else { return "Delete the group and its speakers?" }
-        return "Delete \(g.name) and its \(g.speakers.count) speaker\(g.speakers.count == 1 ? "" : "s")?"
+        let n = model.state?.speakersDeletedWith(g).count ?? g.speakers.count
+        let lfe = n - g.speakers.count
+        return "Delete \(g.name) and its \(n) speaker\(n == 1 ? "" : "s")\(lfe > 0 ? " (with its LFE)" : "")?"
     }
 
     /// Says which of the group's speakers also play in other groups (they leave those too).
