@@ -350,7 +350,7 @@ struct SourceInspector: View {
                 Text("EQ")
             } footer: {
                 if state.stereoPartner(of: source.id) != nil {
-                    Text("A stereo pair's level, mute, gate, EQ and compressor are always the same on both sides.")
+                    Text("A stereo pair's level, mute, gate, EQ, compressor and sends are always the same on both sides.")
                 } else if state.stem(of: source.id) != nil {
                     Text(state.isStemLFE(source.id) ? "The LFE channel keeps its own EQ; its level and mute are the whole source's."
                          : "A multichannel source's level, mute, gate, EQ and compressor are always the same on every channel.")
@@ -890,7 +890,7 @@ struct StereoSection: View {
         } header: {
             Text("Stereo")
         } footer: {
-            Text(group.linked ? "Level, trim, delay, gate, EQ and compressor are always the same on both sides. The name, Feral input and position below are this side's."
+            Text(group.linked ? "Level, trim, delay, gate, EQ, compressor and sends are always the same on both sides. The name, Feral input and position below are this side's."
                  : "Unpaired: drag or edit each side's position on its own. Pair again to move them together from where they are.")
                 .font(.caption).foregroundStyle(.secondary)
         }

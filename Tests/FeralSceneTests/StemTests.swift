@@ -171,6 +171,16 @@ final class StemTests: XCTestCase {
         }
     }
 
+    func testStereoSidesShareTheirSends() throws {
+        var (state, ring) = try ringShow()
+        let l = Source(number: 1, input: 1, position: Position(-1, 5, 1)), r = Source(number: 2, input: 2, position: Position(1, 5, 1))
+        for x in [l, r] { try state.apply(.setSource(source: x)) }
+        try state.apply(.setSourceGroup(group: SourceGroup(number: 1, name: "St", sources: [l.id, r.id], stereo: true)))
+        let sends = [GroupSend(group: ring.id, gainDB: -6)]
+        try state.apply(.updateSources(updates: [SourceUpdate(id: r.id, values: SourceValues(sends: sends))]))
+        XCTAssertEqual(state.source(l.id)!.sends, sends)
+    }
+
     func testResetClearsMultichannelSources() throws {
         var (state, ring) = try ringShow()
         _ = try add(Stem(format: "7.1.4"), to: &state, ring: ring)

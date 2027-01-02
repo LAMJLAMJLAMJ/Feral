@@ -44,7 +44,7 @@ A stereo source is two sources shown as one in the list and the mixer. Its inspe
 - **Editing**: which side's name, input and position you edit.
 - **Paired**: on, the two move together; **Spacing** sets the azimuth between them (0 puts them on top of each other).
 - Turn **Paired** off to place each side freely; turning it on again moves them together from there. The plan joins the pair with a line, dashed while unpaired.
-- A pair's level, mute, gate, EQ and compressor are always the same on both sides, and both sides duck together from the louder one.
+- A pair's level, mute, gate, EQ, compressor and sends are always the same on both sides, and both sides duck together from the louder one.
 
 ## Multichannel sources
 
