@@ -244,6 +244,12 @@ final class EngineModel: ObservableObject {
 
     func save() { send(.save) }
 
+    /// Saves the show as a new show file, which the engine plays from now on.
+    func saveAs(_ url: URL) { send(.saveAs(path: url.path)) }
+
+    /// Opens another show file; the current show's unsaved changes are dropped with `discardChanges`.
+    func openShow(_ url: URL, discardChanges: Bool) { send(.openShow(path: url.path, discardChanges: discardChanges)) }
+
     // MARK: Source groups
 
     /// Makes a source group, with some sources in it; returns its id.

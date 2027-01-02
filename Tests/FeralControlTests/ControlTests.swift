@@ -47,6 +47,10 @@ final class MessageTests: XCTestCase {
         XCTAssertEqual(String(decoding: try Wire.encode(Request.go(cue: "12.5")), as: UTF8.self), #"{"go":{"cue":"12.5"}}"# + "\n")
         XCTAssertEqual(try Wire.decode(Request.self, from: Data(#"{"save":{}}"#.utf8)), .save)
         XCTAssertEqual(try Wire.decode(Request.self, from: Data(#"{"recall":{"snapshot":"2"}}"#.utf8)), .recall(snapshot: "2", fadeSeconds: nil))
+        XCTAssertEqual(try Wire.decode(Request.self, from: Data(#"{"saveAs":{"path":"~/Shows/Venue.feralshow"}}"#.utf8)),
+                       .saveAs(path: "~/Shows/Venue.feralshow"))
+        XCTAssertEqual(try Wire.decode(Request.self, from: Data(#"{"openShow":{"path":"/tmp/A.feralshow","discardChanges":true}}"#.utf8)),
+                       .openShow(path: "/tmp/A.feralshow", discardChanges: true))
     }
 
     func testMeterLevelsAreTenthsOfADecibel() throws {

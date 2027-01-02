@@ -18,10 +18,26 @@ From left to right: the **sidebar**, the **plan** with the **output meters** abo
 | Headphones | | The headphone monitor; turns yellow while anything is soloed or on PFL |
 | Control monitor | ⌥⌘M | Every OSC and MIDI message the engine receives |
 | Move speakers | | Lets the plan and height view drag speakers (and the listener) |
-| Save | ⌘S | Save the show |
+| Save | ⌘S | Save the show (also **File > Save Show**) |
 | Inspector | | Show or hide the inspector |
 
 The **Window** menu also has Mixer in its own window (⌥⌘X), **Taps** (⌥⌘L) and **Active Acoustics** (⌥⌘A).
+
+## Show files: open, save and save as
+
+A show is one `.feralshow` file (Finder shows it as a single file; it is really a folder). The **File** menu has:
+
+- **Open Show…** (⌘O) opens another show. If the current show has unsaved changes, Feral asks first: **Save** saves them, then opens the other show; **Don't Save** throws them away; **Cancel** stays where you are. Fades stop, and the new show plays with its own speakers, sources, rooms, snapshots and cues, crossfading over the group crossfade time.
+- **Save Show** (⌘S) saves the show to its file, the same as **Save** in the toolbar.
+- **Save Show As…** (⇧⌘S) saves the show as a new file, anywhere you like, and Feral plays that new file from now on. The show takes the file's name, which the title bar shows. The file you came from stays as it was when you last saved it.
+
+The title bar shows how many changes are unsaved. Unsaved changes survive a crash anyway, because every change goes into the show's journal and is replayed when the engine restarts.
+
+Whichever show you open or save as becomes the engine's show in engine.json, so it is the one that comes back after a restart. The patch and the sound card stay with the Mac: opening a show doesn't change them.
+
+The panels start in the current show's folder, `~/Library/Application Support/Feral/Shows/` at first. The first time you save to or open from Documents, Desktop or an external drive, macOS may ask whether **FeralEngine** may use that folder: click **Allow**, since the engine is what reads and writes the file.
+
+Open Show and Save Show As are greyed out when the app drives an engine on another Mac (Feral > Settings), because the file would be on that Mac. Use `feral-cli open` and `feral-cli save --as` there instead ([Terminal commands](16-terminal.md)).
 
 ## Sidebar
 

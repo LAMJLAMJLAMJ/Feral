@@ -34,6 +34,8 @@ Each command starts with `swift run -c release feral-cli`.
 | `move N X Y [Z]` | Move source N |
 | `release N` | Hand source N back to cues |
 | `save` | Save the show |
+| `save --as ~/Shows/Venue.feralshow` | Save the show as a new show file and play that one from now on |
+| `open ~/Shows/Venue.feralshow [--discard]` | Open another show; refused while there are unsaved changes, unless `--discard` drops them |
 | `show info` | What the show holds |
 
 **Audio**

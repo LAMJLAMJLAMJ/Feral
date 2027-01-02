@@ -467,6 +467,97 @@ final class Engine {
         broadcastStatus()
     }
 
+    /// A show package a client named: absolute or from ~, with .feralshow added when it is missing.
+    private func showPackageURL(_ path: String) throws -> URL {
+        let expanded = NSString(string: path).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { throw ConfigError("\(path): give the show's full path") }
+        var url = URL(fileURLWithPath: expanded).standardizedFileURL
+        if url.pathExtension != ShowFile.fileExtension { url = url.appendingPathExtension(ShowFile.fileExtension) }
+        return url
+    }
+
+    /// Writes engine.json's `show`, so the engine opens this show again after a restart.
+    private func rememberShow(_ url: URL) {
+        config.show = url.path
+        do {
+            var json = try readConfigJSON()
+            json["show"] = url.path
+            try writeConfig(json)
+        } catch {
+            log("error: cannot write the show into \(options.configURL.path): \(error); a restart opens the old show")
+        }
+    }
+
+    /// Empties a show's journal, so it opens as it was last saved.
+    private func dropJournal(of package: URL) {
+        housekeeping.sync {
+            journal?.reopen()
+            let file = ShowFile.journalURL(package)
+            if FileManager.default.fileExists(atPath: file.path) { try? Data().write(to: file, options: .atomic) }
+        }
+    }
+
+    /// File > Save Show As…: saves the show as a new package and plays that one from now on.
+    private func saveAs(_ path: String, origin: String) throws {
+        let url = try showPackageURL(path)
+        if url == showURL, journal != nil { try save(); return }
+        let name = url.deletingPathExtension().lastPathComponent
+        if scene.show.name != name { try apply(.renameShow(name: name), origin: origin) }
+        flushJournal()
+        let state = scene
+        var failure: Error?
+        housekeeping.sync {
+            do { try ShowFile.save(state, to: url) } catch { failure = error }
+        }
+        if let failure { throw ConfigError("cannot save \(url.path): \(failure)") }
+        let old = showURL
+        // The old package keeps what was last saved there: its unsaved changes went into the new one.
+        if journal != nil { dropJournal(of: old) }
+        showURL = url
+        journal = try? Journal(package: url)
+        unsaved = 0
+        rememberShow(url)
+        log("show: \(origin) saved \(old.lastPathComponent) as \(url.path), and plays it from now on")
+        broadcastStatus()
+    }
+
+    /// File > Open Show…: leaves the current show (its unsaved changes kept in its journal, or
+    /// dropped) and plays another.
+    private func openShow(_ path: String, discardChanges: Bool, origin: String) throws {
+        let url = try showPackageURL(path)
+        guard FileManager.default.fileExists(atPath: url.appendingPathComponent("show.json").path) else {
+            throw ConfigError("\(url.path) is not a Feral show (it has no show.json)")
+        }
+        // Read it first, so a show that cannot be read leaves the current one playing.
+        _ = try ShowFile.load(url)
+        flushJournal()
+        housekeeping.sync {}
+        if discardChanges, journal != nil, unsaved > 0 {
+            log("show: \(origin) dropped \(unsaved) unsaved change(s) to \(showURL.lastPathComponent)")
+            dropJournal(of: showURL)
+        }
+        log("show: \(origin) opened \(url.path)")
+        rememberShow(url)
+        switchShow()
+        do { try publishLayout(fadeFrames: config.groupCrossfadeFrames) } catch { log("error: \(error)") }
+        applyListen()
+        broadcastStatus()
+    }
+
+    /// Plays engine.json's show in place of the current one.
+    private func switchShow() {
+        flushJournal()
+        housekeeping.sync {}
+        stopFades()
+        owners = [:]
+        openShow()
+        motion?.showChanged()
+        server?.broadcast(.state(state: FullState(seq: seq, show: scene.show, system: scene.system, status: status)))
+        // OSC subscribers get the new show's speakers, sources and cue, as on subscribing.
+        let mapper = ControlMapper(state: scene)
+        for (peer, adm) in subscribers { osc?.send(mapper.dump(adm: adm, status: status), to: peer) }
+    }
+
     // MARK: - Cues and fades
 
     private func recall(_ snapshot: Snapshot, seconds: Double?, curve: FadeCurve?, followCue: UUID?) {
@@ -628,6 +719,10 @@ final class Engine {
                 stopFades()
             case .save:
                 try save()
+            case .saveAs(let path):
+                try saveAs(path, origin: origin)
+            case .openShow(let path, let discard):
+                try openShow(path, discardChanges: discard, origin: origin)
             case .refresh:
                 server?.send(.state(state: FullState(seq: seq, show: scene.show, system: scene.system, status: status)), to: client)
                 if let motion { server?.send(.motion(status: motion.status), to: client) }
@@ -1298,18 +1393,7 @@ final class Engine {
             || old.midiInputs != newConfig.midiInputs {
             log("reload: OSC and MIDI keep their settings until the engine restarts")
         }
-        if ShowFile.url(for: newConfig, configURL: options.configURL) != showURL {
-            flushJournal()
-            housekeeping.sync {}
-            stopFades()
-            owners = [:]
-            openShow()
-            motion?.showChanged()
-            server?.broadcast(.state(state: FullState(seq: seq, show: scene.show, system: scene.system, status: status)))
-            // OSC subscribers get the new show's speakers, sources and cue, as on subscribing.
-            let mapper = ControlMapper(state: scene)
-            for (peer, adm) in subscribers { osc?.send(mapper.dump(adm: adm, status: status), to: peer) }
-        }
+        if ShowFile.url(for: newConfig, configURL: options.configURL) != showURL { switchShow() }
         // A layout change crossfades, so sources changing groups or renderers move over smoothly.
         do { try publishLayout(fadeFrames: newConfig.groupCrossfadeFrames) } catch { log("reload: \(error)") }
         if old.testSignal != .off && newConfig.testSignal == .off { log("test signal: off") }

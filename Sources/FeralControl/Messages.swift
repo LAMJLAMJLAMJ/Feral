@@ -23,6 +23,15 @@ public enum Request: Codable, Equatable {
     case stopFades
     /// Saves the show to its package and empties the journal.
     case save
+    /// Saves the show as a new package at `path` (absolute or from ~; `.feralshow` is added when it is
+    /// missing) and plays that package from now on: written to engine.json as `show`. The show takes the
+    /// package's name. The package it came from keeps what was last saved there (its journal is emptied,
+    /// since the changes went into the new package).
+    case saveAs(path: String)
+    /// Opens the show package at `path` (absolute or from ~) and plays it: written to engine.json as
+    /// `show`. The current show's unsaved changes stay in its journal, or are dropped with
+    /// `discardChanges`. Refused, with the current show kept, if the package cannot be read.
+    case openShow(path: String, discardChanges: Bool)
     /// Asks for the whole show again.
     case refresh
     /// Hands sources' positions back to cues from OSC or tracking.
