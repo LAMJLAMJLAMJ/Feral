@@ -523,19 +523,13 @@ public struct Calibrator {
         if late { memory.late = bare } else { memory.early = bare }
         let grid = CalibrationGrid.frequencies.filter { $0 >= 60 && $0 <= 6000 }
         // Each receiver's curves from every source, 1/12-octave smoothed, the loudest at each point.
-        func envelope(_ r: Int, extra: (Int) -> (Double) -> Double) -> [Double] {
-            var best = [Double](repeating: 0, count: grid.count)
-            for s in 0..<n {
-                let p = bare.smoothedPower(r, s, at: grid, fraction: 12, scale: extra(s))
-                for k in grid.indices { best[k] = max(best[k], p[k]) }
-            }
-            return best.map(powerDB)
-        }
         // First the levels: each source's own (diagonal) response, evened out to the quietest.
         func bandLevel(_ p: [Double]) -> Double { powerDB(p.reduce(0, +) / Double(max(1, p.count))) }
         let diag = (0..<n).map { bandLevel(bare.smoothedPower($0, $0, at: grid, fraction: 12)) }
-        // The receivers' envelopes, before any EQ; the target follows the one heard quietest.
-        let flat = (0..<n).map { r in envelope(r) { _ in { _ in 1 } } }
+        // Each mic's own response (its bus into itself, the diagonal), before any EQ: what the guide
+        // flattens. What it hears of the other mics' buses is the Feedback step's to handle (and is
+        // reported below when it is louder than its own).
+        let flat = (0..<n).map { r in bare.smoothedPower(r, r, at: grid, fraction: 12).map(powerDB) }
         let heard = diag.indices.filter { diag[$0] > Calibrator.silentDB }
         guard !heard.isEmpty else {
             throw ConfigError(late ? "calibration: no mic's Late bus reaches the mics; check the room mics send to a room that plays on speakers"
