@@ -613,7 +613,8 @@ struct SidebarView: View {
                     } label: {
                         Label("Multichannel", systemImage: "circle.grid.cross")
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.bordered)
                     .fixedSize()
                     .controlSize(.small)
                     .help("Add a multichannel source (a 5.1 or 7.1.4 bed, or an ambisonic stem) on consecutive free Feral inputs, one source per channel, handled as one")
@@ -851,6 +852,13 @@ struct SnapshotRow: View {
 }
 
 struct SourceRow: View {
+    /// "1–6" for a run of inputs, else "1,3,5".
+    static func inputList(_ inputs: [Int]) -> String {
+        guard let first = inputs.first, let last = inputs.last else { return "" }
+        let run = inputs.count > 1 && zip(inputs, inputs.dropFirst()).allSatisfy { $1 == $0 + 1 }
+        return run ? "\(first)–\(last)" : inputs.map(String.init).joined(separator: ",")
+    }
+
     let source: Source
     let owner: PositionOwner
     @ObservedObject var meters: MeterStore
@@ -871,9 +879,7 @@ struct SourceRow: View {
                 Text(stem?.group.name ?? pair?.group.name ?? source.name ?? "Source \(source.number)").lineLimit(1)
                 HStack(spacing: 4) {
                     if let stem {
-                        let inputs = stem.channels.map(\.input)
-                        let run = inputs.count > 1 && zip(inputs, inputs.dropFirst()).allSatisfy { $1 == $0 + 1 }
-                        Text("\(stem.stem.shortTitle) · in \(run ? "\(inputs.first!)–\(inputs.last!)" : inputs.map(String.init).joined(separator: ","))")
+                        Text("\(stem.stem.shortTitle) · in \(Self.inputList(stem.channels.map(\.input)))")
                     } else if let pair {
                         Text("stereo · in \(source.input)·\(pair.right.input)")
                         if !pair.group.linked { Text("· unpaired") }

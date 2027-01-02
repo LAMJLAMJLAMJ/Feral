@@ -460,9 +460,6 @@ struct SpeakerInspector: View {
                     model.apply(.setLFESpeakers(speakers: list))
                 }))
             }
-            if let m = model.stem(of: source.id) {
-                StemSection(model: model, state: state, group: m.group, stem: m.stem, current: source.id, selection: $selection)
-            }
             Section("Name and position") {
                 TextField("Name", text: $name).onSubmit { set { $0.name = name.isEmpty ? nil : name } }
                 NumberField(title: "x (m)", value: speaker.position.x) { v in set { $0.position.x = v } }
