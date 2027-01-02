@@ -20,6 +20,10 @@ public struct VirtualVenueSettings: Codable, Equatable {
     /// Added to every simulated mic, in dB (a mic preamp's gain).
     public var micGainDB: Double
 
+    /// Makes up for each mic hearing one of the venue tail's lines (tuned so a speaker's direct
+    /// sound and its reverb match at the critical distance; see VirtualVenueTests).
+    static let lineScale: Double = 4 * Double(FERAL_ROOM_LINES).squareRoot()
+
     public init(on: Bool = true, decayS: Double = 1.2, reverbDB: Double = -18, performers: Bool = true, micGainDB: Double = 0) {
         self.on = on; self.decayS = decayS; self.reverbDB = reverbDB; self.performers = performers; self.micGainDB = micGainDB
     }
@@ -89,12 +93,15 @@ public struct VirtualVenueSettings: Codable, Equatable {
         room.modulation = 0.3
         spec.room = room
         // The tail's level per unit of its input grows with its decay (an FDN's energy goes with
-        // RT60 over its line length); this keeps the reverb near reverbDB whatever the decay, and the
-        // speakers' sum at the same power however many there are.
+        // RT60 over its line length); this keeps the reverb near reverbDB whatever the decay. Each
+        // speaker and performer makes its own reverberant field, as in a real hall (a speaker alone
+        // is as far above the reverb at 1 m as reverbDB says, so the direct and the reverb match at
+        // 10^(-reverbDB/20) m, the critical distance), and each mic hears one of the tail's lines,
+        // which carries 1/FERAL_ROOM_LINES of its energy: hence the square root of the line count.
         let energy = (decayS / (room.lineLength / rate) / 13.8).squareRoot()
-        let level = pow(10, reverbDB / 20) * micGain / max(energy, 1)
-        spec.roomSpeakerGain = Float(level / Double(max(speakers.count, 1)).squareRoot())
-        spec.roomPerformerGain = Float(level / Double(max(performers.count, 1)).squareRoot())
+        let level = pow(10, reverbDB / 20) * micGain / max(energy, 1) * VirtualVenueSettings.lineScale
+        spec.roomSpeakerGain = Float(level)
+        spec.roomPerformerGain = Float(level)
         spec.roomMicGain = 1
         return spec
     }

@@ -90,9 +90,9 @@ The estimate errs on the safe side: in the example show it says unstable about 2
 
 - every speaker, by its distance (1/distance, and its travel time), a buffer late, like an interface's round trip;
 - every other source's input, from where that source stands, as a performer would be heard unamplified;
-- the bare venue's own reverb (`decayS`, 1.2 s by default, at `reverbDB`, -18 dB re 1 m by default), decorrelated from mic to mic.
+- the bare venue's own reverb (`decayS`, 1.2 s by default, at `reverbDB`, -18 dB re each speaker's direct sound at 1 m by default), decorrelated from mic to mic.
 
-`micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, the report says ok up to about +8 dB, close at +10, over at +12 and unstable from +14; the simulation itself feeds back at about +16 (the first stage, with every mic summed into one input of the room, fed back at about +8). A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
+`micGainDB` (0 by default) is the simulated mics' preamp gain. In the example show with a Hall room and four mics sending at 0 dB, the report says ok up to about 0 dB, close at +2 to +4, over at +6 and unstable from +8; the simulation itself feeds back at about +9. Each speaker and performer makes its own reverberant field, as in a hall: a speaker alone is `reverbDB` above its reverb at 1 m, so its direct sound and reverb match at the critical distance (about 8 m at -18 dB), which is what the calibration's Transfer step measures. A simulated mic clips at +12 dBFS, so feedback stays loud but finite. Keep your listening level low when you try it. Set `"on": false` (or remove the key) to play the card's own inputs again.
 
 ### Active acoustics: mic buses, Cluster, calibration and design checks
 
@@ -331,7 +331,7 @@ For the headphone monitor, open Audio > Patch, Outputs, patch the last two rows 
 
 `max/FeralTest.maxpat` does all of this in one patch: test sources, a plan to drag sources over OSC, source and room controls, meters for every output and the headphones. See `max/README.md` for its setup.
 
-**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +10 dB: clearly longer than the Hall alone, stable, and shown as close to the safe limit in the Active Acoustics window. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
+**Room mics through the virtual venue:** `examples/virtual-venue.json` with its own show, `examples/virtual-venue.feralshow`, is a ready-made test on BlackHole 64ch (outputs 33-58, as `max/FeralTest.maxpat` expects). The show is the 26-speaker example with a Hall room, sources 1 and 2 (played from Max `dac~` 1-2) sending to it, and four room mics on inputs 3-6 around the audience. The venue's mic gain is +4 dB: clearly longer than the Hall alone, stable, and shown as close to the safe limit in the Active Acoustics window. Mute the four room mics to compare. Feral replaces inputs 3-6 itself, so nothing needs to be sent there.
 
 `feral-engine devices` gives the exact name and channel count. With BlackHole 16ch, the 26-output example does not fit: use `"outputs": 14`, `"firstOutputChannel": 3` and a smaller show. With 128ch you can go up to 64 in and 64 out. BlackHole runs on its own clock, which is fine for testing but is not what a show would use.
 
